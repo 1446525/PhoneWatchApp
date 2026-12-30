@@ -2,12 +2,15 @@ import { SITE_HTML } from "./site.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const MAX_SNAPSHOT_BYTES = 400_000;
+const MAX_SNAPSHOT_BYTES = 1_500_000;
+const MAX_PHOTO_BODY_BYTES = 4_000_000;
+const MAX_PHOTOS = 16;
+const MAX_PHOTO_DATA_CHARS = 450_000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -65,6 +68,11 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+function isoDate(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : new Date().toISOString();
+}
+
 async function readJson(request, maxBytes) {
   const text = await request.text();
   if (text.length > maxBytes) return { error: "Payload too large", status: 413 };
@@ -112,46 +120,129 @@ async function createDevice(request, env) {
   return json({ error: "Could not create a pairing code. Try again." }, 500);
 }
 
-async function pushSnapshot(request, env, deviceId) {
+async function authorizedDevice(request, env, deviceId) {
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!token) return json({ error: "Missing device credentials" }, 401);
+  if (!token) return { response: json({ error: "Missing device credentials" }, 401) };
 
-  const row = await env.DB.prepare("SELECT id, secret_hash FROM devices WHERE id = ?")
+  const row = await env.DB.prepare(
+    "SELECT id, secret_hash, perma_connect, wake_requested_at, wake_ack_at FROM devices WHERE id = ?"
+  )
     .bind(deviceId)
     .first();
-  if (!row) return json({ error: "Unknown device" }, 404);
+  if (!row) return { response: json({ error: "Unknown device" }, 404) };
 
   const tokenHash = await sha256Hex(token);
   if (!safeEqual(tokenHash, row.secret_hash)) {
-    return json({ error: "Invalid device credentials" }, 403);
+    return { response: json({ error: "Invalid device credentials" }, 403) };
   }
+  return { row };
+}
+
+async function pushSnapshot(request, env, deviceId) {
+  const auth = await authorizedDevice(request, env, deviceId);
+  if (auth.response) return auth.response;
 
   const parsed = await readJson(request, MAX_SNAPSHOT_BYTES);
   if (parsed.error) return json({ error: parsed.error }, parsed.status);
 
   const now = new Date().toISOString();
   const snapshotJson = JSON.stringify(parsed.value);
-  await env.DB.prepare(
-    "UPDATE devices SET snapshot_json = ?, updated_at = ?, last_seen_at = ? WHERE id = ?"
+  const before = await env.DB.prepare(
+    "SELECT perma_connect, wake_requested_at, wake_ack_at FROM devices WHERE id = ?"
   )
-    .bind(snapshotJson, now, now, deviceId)
+    .bind(deviceId)
+    .first();
+  const wakePending = !!before && !!before.wake_requested_at &&
+    (!before.wake_ack_at || String(before.wake_ack_at) < String(before.wake_requested_at));
+  await env.DB.prepare(
+    "UPDATE devices SET snapshot_json = ?, updated_at = ?, last_seen_at = ?, wake_ack_at = ? WHERE id = ?"
+  )
+    .bind(snapshotJson, now, now, wakePending ? before.wake_requested_at : (before ? before.wake_ack_at : null), deviceId)
     .run();
 
-  return json({ ok: true, receivedAt: now });
+  const row = await env.DB.prepare(
+    "SELECT perma_connect, wake_requested_at, wake_ack_at FROM devices WHERE id = ?"
+  )
+    .bind(deviceId)
+    .first();
+  return json({ ok: true, receivedAt: now, woke: wakePending, connection: connectionState(row) });
+}
+
+async function uploadPhotos(request, env, deviceId) {
+  const auth = await authorizedDevice(request, env, deviceId);
+  if (auth.response) return auth.response;
+
+  const parsed = await readJson(request, MAX_PHOTO_BODY_BYTES);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!Array.isArray(body.photos)) return json({ error: "Expected a photos array" }, 400);
+  if (body.photos.length > MAX_PHOTOS) return json({ error: "Too many photos" }, 400);
+
+  const now = new Date().toISOString();
+  const statements = [env.DB.prepare("DELETE FROM device_photos WHERE device_id = ?").bind(deviceId)];
+  const insertSql =
+    "INSERT INTO device_photos (device_id, photo_id, created_at, width, height, latitude, longitude, data_url, uploaded_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+  const seen = new Set();
+
+  for (const photo of body.photos) {
+    if (!photo || typeof photo !== "object") return json({ error: "Invalid photo entry" }, 400);
+    const id = cleanText(photo.id, 180, null);
+    const dataUrl = typeof photo.dataUrl === "string" ? photo.dataUrl : "";
+    if (!id || seen.has(id)) continue;
+    if (!/^data:image\/(jpeg|jpg|png);base64,[A-Za-z0-9+/=\r\n]+$/.test(dataUrl)) {
+      return json({ error: "Photo must be a base64 JPEG or PNG data URL" }, 400);
+    }
+    if (dataUrl.length > MAX_PHOTO_DATA_CHARS) {
+      return json({ error: "A photo thumbnail is too large" }, 413);
+    }
+
+    const createdAt = isoDate(photo.createdAt);
+    const width = Number.isFinite(Number(photo.width)) ? Math.round(Number(photo.width)) : null;
+    const height = Number.isFinite(Number(photo.height)) ? Math.round(Number(photo.height)) : null;
+    const lat = Number(photo.latitude);
+    const lon = Number(photo.longitude);
+    const latitude = Number.isFinite(lat) && Math.abs(lat) <= 90 ? lat : null;
+    const longitude = Number.isFinite(lon) && Math.abs(lon) <= 180 ? lon : null;
+
+    statements.push(
+      env.DB.prepare(insertSql).bind(deviceId, id, createdAt, width, height, latitude, longitude, dataUrl, now)
+    );
+    seen.add(id);
+  }
+
+  await env.DB.batch(statements);
+  return json({ ok: true, count: seen.size, uploadedAt: now });
+}
+
+function connectionState(row) {
+  const requestedAt = row && row.wake_requested_at ? String(row.wake_requested_at) : null;
+  const ackAt = row && row.wake_ack_at ? String(row.wake_ack_at) : null;
+  const wakePending = !!requestedAt && (!ackAt || ackAt < requestedAt);
+  return {
+    permaConnect: !!(row && row.perma_connect),
+    wakeRequestedAt: requestedAt,
+    wakeAckAt: ackAt,
+    wakePending,
+  };
+}
+
+async function deviceByCode(env, rawCode) {
+  const code = normalizeCode(decodeURIComponent(rawCode));
+  if (code.length !== 8) return { error: json({ error: "Enter the 8-character pairing code." }, 400) };
+  const selectSql =
+    "SELECT id, pairing_code, name, model, platform, app_version, created_at, updated_at, last_seen_at, snapshot_json, perma_connect, wake_requested_at, wake_ack_at " +
+    "FROM devices WHERE pairing_code = ?";
+  const row = await env.DB.prepare(selectSql).bind(code).first();
+  if (!row) return { error: json({ error: "No phone is paired with that code." }, 404) };
+  return { row };
 }
 
 async function viewDevice(env, rawCode) {
-  const code = normalizeCode(decodeURIComponent(rawCode));
-  if (code.length !== 8) return json({ error: "Enter the 8-character pairing code." }, 400);
-
-  const selectSql =
-    "SELECT id, pairing_code, name, model, platform, app_version, created_at, updated_at, last_seen_at, snapshot_json " +
-    "FROM devices WHERE pairing_code = ?";
-  const row = await env.DB.prepare(selectSql)
-    .bind(code)
-    .first();
-  if (!row) return json({ error: "No phone is paired with that code." }, 404);
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  const row = found.row;
 
   let snapshot = null;
   if (row.snapshot_json) {
@@ -173,7 +264,79 @@ async function viewDevice(env, rawCode) {
       lastSeenAt: row.last_seen_at,
     },
     snapshot,
+    connection: connectionState(row),
   });
+}
+
+async function setPermaConnect(request, env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  const parsed = await readJson(request, 4_000);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  const enabled = parsed.value.enabled === true;
+
+  await env.DB.prepare("UPDATE devices SET perma_connect = ? WHERE id = ?")
+    .bind(enabled ? 1 : 0, found.row.id)
+    .run();
+
+  return json({
+    ok: true,
+    connection: connectionState({ ...found.row, perma_connect: enabled ? 1 : 0 }),
+  });
+}
+
+async function requestConnect(env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+
+  const now = new Date().toISOString();
+  await env.DB.prepare("UPDATE devices SET wake_requested_at = ?, wake_ack_at = NULL WHERE id = ?")
+    .bind(now, found.row.id)
+    .run();
+
+  return json({
+    ok: true,
+    requestedAt: now,
+    connection: connectionState({ ...found.row, wake_requested_at: now, wake_ack_at: null }),
+  });
+}
+
+async function viewPhotos(env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  const deviceId = found.row.id;
+
+  const result = await env.DB.prepare(
+    "SELECT photo_id, created_at, width, height, latitude, longitude, data_url " +
+    "FROM device_photos WHERE device_id = ? ORDER BY created_at DESC LIMIT 16"
+  )
+    .bind(deviceId)
+    .all();
+
+  const photos = (result.results || []).map((row) => ({
+    id: row.photo_id,
+    createdAt: row.created_at,
+    width: row.width,
+    height: row.height,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    dataUrl: row.data_url,
+  }));
+
+  return json({ photos });
+}
+
+async function stopDevice(env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  const deviceId = found.row.id;
+
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM device_photos WHERE device_id = ?").bind(deviceId),
+    env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(deviceId),
+  ]);
+
+  return json({ ok: true, stoppedAt: new Date().toISOString() });
 }
 
 export default {
@@ -201,6 +364,31 @@ export default {
       const snapshotMatch = path.match(/^\/v1\/devices\/([a-f0-9]{24})\/snapshot$/);
       if (snapshotMatch && request.method === "PUT") {
         return await pushSnapshot(request, env, snapshotMatch[1]);
+      }
+
+      const photoUploadMatch = path.match(/^\/v1\/devices\/([a-f0-9]{24})\/photos$/);
+      if (photoUploadMatch && request.method === "PUT") {
+        return await uploadPhotos(request, env, photoUploadMatch[1]);
+      }
+
+      const photosViewMatch = path.match(/^\/v1\/view\/([^/]+)\/photos$/);
+      if (photosViewMatch && request.method === "GET") {
+        return await viewPhotos(env, photosViewMatch[1]);
+      }
+
+      const permaMatch = path.match(/^\/v1\/view\/([^/]+)\/perma$/);
+      if (permaMatch && request.method === "POST") {
+        return await setPermaConnect(request, env, permaMatch[1]);
+      }
+
+      const connectMatch = path.match(/^\/v1\/view\/([^/]+)\/connect$/);
+      if (connectMatch && request.method === "POST") {
+        return await requestConnect(env, connectMatch[1]);
+      }
+
+      const stopMatch = path.match(/^\/v1\/view\/([^/]+)$/);
+      if (stopMatch && request.method === "DELETE") {
+        return await stopDevice(env, stopMatch[1]);
       }
 
       const viewMatch = path.match(/^\/v1\/view\/([^/]+)$/);

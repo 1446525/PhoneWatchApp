@@ -6,7 +6,11 @@
 import Foundation
 import UIKit
 import CoreLocation
+import CoreBluetooth
+import CoreMotion
+import Photos
 import Network
+import NetworkExtension
 import Combine
 import FamilyControls
 
@@ -30,6 +34,29 @@ final class MonitorEngine: NSObject, ObservableObject {
     @Published private(set) var screenTimeAccess: ScreenTimeAccessState = .notDetermined
     @Published private(set) var screenTimeRequestInProgress = false
     @Published var screenTimeAccessError: String?
+    @Published private(set) var photoAccess: PhotoAccessState = .notDetermined
+    @Published private(set) var photoSyncInProgress = false
+    @Published private(set) var photoCount = 0
+    @Published private(set) var lastPhotoSyncAt: Date?
+    @Published var photoAccessError: String?
+    @Published private(set) var bluetoothInfo = BluetoothInfo(state: "unknown", authorization: "notDetermined", devices: [], scannedAt: nil)
+    @Published private(set) var bluetoothScanInProgress = false
+    @Published private(set) var motionInfo = MotionInfo(
+        steps: nil,
+        distanceMeters: nil,
+        floorsAscended: nil,
+        floorsDescended: nil,
+        currentActivity: nil,
+        activityBreakdown: [],
+        authorization: "notDetermined",
+        available: false,
+        updatedAt: nil
+    )
+    @Published private(set) var motionRefreshInProgress = false
+    @Published var motionAccessError: String?
+    @Published private(set) var wasStoppedRemotely = false
+    @Published private(set) var permaConnect = false
+    @Published private(set) var sandboxData: SandboxData?
     @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var lastSnapshot: Snapshot?
     @Published private(set) var isRegistering = false
@@ -53,6 +80,21 @@ final class MonitorEngine: NSObject, ObservableObject {
     private var lastGeocodedLocation: CLLocation?
     private var lastLocationSyncAt = Date.distantPast
 
+    private var centralManager: CBCentralManager?
+    private var bluetoothScanTask: Task<Void, Never>?
+    private var discoveredPeripherals: [String: BluetoothPeripheral] = [:]
+    private var wantsBluetoothScan = false
+
+    private let motionActivityManager = CMMotionActivityManager()
+    private let pedometer = CMPedometer()
+    private var lastMotionRefreshAt = Date.distantPast
+
+    private var lastWifiLookupAt = Date.distantPast
+    private var lastPhotoCheckAt = Date.distantPast
+    private var lastUploadedPhotoSignature: String?
+    private var sandboxScanInProgress = false
+    private var syncBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
     // MARK: - Init
 
     override init() {
@@ -66,6 +108,8 @@ final class MonitorEngine: NSObject, ObservableObject {
             sessions = loaded.sessions
             heartbeats = loaded.heartbeats
             location = loaded.location
+            sandboxData = loaded.sandbox
+            permaConnect = loaded.permaConnect ?? false
         } else {
             deviceLabel = defaultDeviceLabel
         }
@@ -77,8 +121,13 @@ final class MonitorEngine: NSObject, ObservableObject {
 
         locationStatus = locationManager.authorizationStatus
         screenTimeAccess = currentScreenTimeAccess()
+        photoAccess = currentPhotoAccess()
         if registration != nil {
             startLocationUpdatesIfPermitted()
+            BackgroundRefresh.shared.schedule()
+            if permaConnect {
+                Task { await self.syncNow() }
+            }
         }
     }
 
@@ -161,7 +210,15 @@ final class MonitorEngine: NSObject, ObservableObject {
                 isConstrained: path.isConstrained
             )
             Task { @MainActor [weak self] in
-                self?.networkInfo = info
+                guard let self else { return }
+                var updated = info
+                if interface == "wifi" {
+                    updated.wifiSSID = self.networkInfo.wifiSSID
+                    self.networkInfo = updated
+                    self.refreshWiFiSSID(force: true)
+                } else {
+                    self.networkInfo = updated
+                }
             }
         }
         networkMonitor.start(queue: networkQueue)
@@ -169,6 +226,10 @@ final class MonitorEngine: NSObject, ObservableObject {
 
     var isLocationAuthorized: Bool {
         locationStatus == .authorizedWhenInUse || locationStatus == .authorizedAlways
+    }
+
+    var isLocationAlwaysAuthorized: Bool {
+        locationStatus == .authorizedAlways
     }
 
     // MARK: - Registration
@@ -199,8 +260,13 @@ final class MonitorEngine: NSObject, ObservableObject {
             sampleMetrics()
             beginForegroundSession()
             save()
+            wasStoppedRemotely = false
             await requestScreenTimeAccess()
+            await requestPhotoAccess()
             requestLocationAccess()
+            requestBluetoothAccessAndScan()
+            refreshMotionData(force: true)
+            refreshWiFiSSID(force: true)
             await syncNow()
             BackgroundRefresh.shared.schedule()
         } catch {
@@ -211,11 +277,15 @@ final class MonitorEngine: NSObject, ObservableObject {
     func resetMonitoring() {
         geocodeTask?.cancel()
         locationManager.stopUpdatingLocation()
+        locationManager.stopMonitoringSignificantLocationChanges()
+        stopBluetoothScan()
         registration = nil
         browsing = []
         sessions = []
         heartbeats = []
         location = nil
+        sandboxData = nil
+        permaConnect = false
         lastSnapshot = nil
         lastSyncedAt = nil
         lastGeocodeAttemptAt = nil
@@ -223,7 +293,18 @@ final class MonitorEngine: NSObject, ObservableObject {
         activeSessionStart = nil
         setupError = nil
         syncError = nil
+        photoCount = 0
+        lastPhotoSyncAt = nil
+        lastPhotoCheckAt = .distantPast
+        lastUploadedPhotoSignature = nil
+        photoAccessError = nil
         save()
+    }
+
+    private func handleDeviceStopped() {
+        guard registration != nil else { return }
+        wasStoppedRemotely = true
+        resetMonitoring()
     }
 
     // MARK: - Persistence
@@ -235,7 +316,9 @@ final class MonitorEngine: NSObject, ObservableObject {
             browsing: browsing,
             sessions: sessions,
             heartbeats: heartbeats,
-            location: location
+            location: location,
+            sandbox: sandboxData,
+            permaConnect: permaConnect
         )
         LocalFiles.shared.write(stored, to: monitorFileName)
     }
@@ -312,7 +395,10 @@ final class MonitorEngine: NSObject, ObservableObject {
             screenTime: screenTime,
             browsing: Array(browsing.prefix(80)),
             location: location,
-            heartbeats: Array(heartbeats.suffix(48))
+            heartbeats: Array(heartbeats.suffix(48)),
+            bluetooth: bluetoothInfo,
+            motion: motionInfo,
+            sandbox: sandboxData
         )
     }
 
@@ -321,21 +407,37 @@ final class MonitorEngine: NSObject, ObservableObject {
     func syncNow() async {
         guard let registration, !isSyncing else { return }
         isSyncing = true
-        defer { isSyncing = false }
+        beginSyncBackgroundTask()
+        defer {
+            isSyncing = false
+            endSyncBackgroundTask()
+        }
 
         sampleMetrics()
         recordHeartbeatIfNeeded()
+        refreshWiFiSSID()
+        refreshMotionData()
+        await refreshSandboxData()
         let snapshot = makeSnapshot()
         do {
-            try await APIClient.shared.pushSnapshot(
+            let result = try await APIClient.shared.pushSnapshot(
                 deviceId: registration.deviceId,
                 secret: registration.deviceSecret,
                 snapshot: snapshot
             )
+            if let connection = result.connection, connection.permaConnect != permaConnect {
+                permaConnect = connection.permaConnect
+            }
+            if result.woke {
+                locationManager.requestLocation()
+            }
             lastSnapshot = snapshot
             lastSyncedAt = Date()
             syncError = nil
             save()
+            await syncPhotosIfNeeded()
+        } catch APIError.deviceStopped {
+            handleDeviceStopped()
         } catch {
             syncError = error.localizedDescription
         }
@@ -347,6 +449,39 @@ final class MonitorEngine: NSObject, ObservableObject {
         recordHeartbeatIfNeeded()
         await syncNow()
         BackgroundRefresh.shared.schedule()
+    }
+
+    /// Keeps the app alive long enough for a sync started in the background (a significant-change
+    /// relaunch or a location update) to finish before iOS suspends it.
+    private func beginSyncBackgroundTask() {
+        guard syncBackgroundTask == .invalid else { return }
+        syncBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PhoneWatch sync") { [weak self] in
+            self?.endSyncBackgroundTask()
+        }
+    }
+
+    private func endSyncBackgroundTask() {
+        guard syncBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(syncBackgroundTask)
+        syncBackgroundTask = .invalid
+    }
+
+    // MARK: - Sandbox bridge (messages & files)
+
+    /// Reads other apps' containers through the App Group sandbox bridge. The scan runs off the
+    /// main thread and is throttled; the last result is reused between scans.
+    func refreshSandboxData(force: Bool = false) async {
+        guard registration != nil, !sandboxScanInProgress else { return }
+        if !force, let data = sandboxData, let scannedAt = data.scannedAt,
+           Date().timeIntervalSince(scannedAt) < 120 {
+            return
+        }
+        sandboxScanInProgress = true
+        defer { sandboxScanInProgress = false }
+        let data = await SandboxScanner.shared.collect(minimumInterval: force ? 0 : 90)
+        guard registration != nil else { return }
+        sandboxData = data
+        save()
     }
 
     // MARK: - Screen time
@@ -463,12 +598,29 @@ final class MonitorEngine: NSObject, ObservableObject {
         }
     }
 
+    /// Asks iOS for Always location access so updates continue in the background.
+    func requestAlwaysLocationAccess() {
+        switch locationManager.authorizationStatus {
+        case .notDetermined, .authorizedWhenInUse:
+            locationManager.requestAlwaysAuthorization()
+        case .authorizedAlways:
+            startLocationUpdatesIfPermitted()
+            if location == nil {
+                locationManager.requestLocation()
+            }
+        default:
+            break
+        }
+    }
+
     private func startLocationUpdatesIfPermitted() {
         guard registration != nil else { return }
         let status = locationManager.authorizationStatus
         guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
         locationManager.allowsBackgroundLocationUpdates = true
         locationManager.startUpdatingLocation()
+        // Significant-change monitoring lets iOS relaunch PhoneWatch after a restart so it can reconnect.
+        locationManager.startMonitoringSignificantLocationChanges()
     }
 
     private func handleLocationUpdate(_ newLocation: CLLocation) {
@@ -553,6 +705,380 @@ final class MonitorEngine: NSObject, ObservableObject {
         let label = parts.joined(separator: ", ")
         return String(label.prefix(120))
     }
+
+    // MARK: - Wi-Fi network
+
+    func refreshWiFiSSID(force: Bool = false) {
+        let now = Date()
+        if !force, now.timeIntervalSince(lastWifiLookupAt) < 30 { return }
+        guard networkInfo.interface == "wifi", networkInfo.isConnected else { return }
+        lastWifiLookupAt = now
+
+        NEHotspotNetwork.fetchCurrent { [weak self] network in
+            let ssid = network?.ssid.pwNilIfEmpty
+            Task { @MainActor [weak self] in
+                guard let self, let ssid else { return }
+                guard self.networkInfo.interface == "wifi" else { return }
+                self.networkInfo.wifiSSID = String(ssid.prefix(80))
+            }
+        }
+    }
+
+    // MARK: - Bluetooth
+
+    func requestBluetoothAccessAndScan() {
+        guard registration != nil else { return }
+        if centralManager == nil {
+            centralManager = CBCentralManager(
+                delegate: self,
+                queue: .main,
+                options: [CBCentralManagerOptionShowPowerAlertKey: false]
+            )
+        }
+        wantsBluetoothScan = true
+        updateBluetoothInfoFromManager()
+        if centralManager?.state == .poweredOn {
+            startBluetoothScan()
+        }
+    }
+
+    private func bluetoothStateLabel(_ state: CBManagerState) -> String {
+        switch state {
+        case .poweredOn: return "poweredOn"
+        case .poweredOff: return "poweredOff"
+        case .unauthorized: return "unauthorized"
+        case .unsupported: return "unsupported"
+        case .resetting: return "resetting"
+        case .unknown: return "unknown"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func bluetoothAuthorizationLabel(_ authorization: CBManagerAuthorization) -> String {
+        switch authorization {
+        case .allowedAlways: return "allowed"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .notDetermined: return "notDetermined"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func updateBluetoothInfoFromManager() {
+        let state = centralManager?.state ?? .unknown
+        bluetoothInfo = BluetoothInfo(
+            state: bluetoothStateLabel(state),
+            authorization: bluetoothAuthorizationLabel(CBCentralManager.authorization),
+            devices: bluetoothInfo.devices,
+            scannedAt: bluetoothInfo.scannedAt
+        )
+    }
+
+    private func startBluetoothScan() {
+        guard let central = centralManager, central.state == .poweredOn else { return }
+        bluetoothScanTask?.cancel()
+        discoveredPeripherals = [:]
+        bluetoothScanInProgress = true
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        bluetoothScanTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 6_000_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.finishBluetoothScan()
+        }
+    }
+
+    private func finishBluetoothScan() {
+        centralManager?.stopScan()
+        bluetoothScanTask = nil
+        bluetoothScanInProgress = false
+        let devices = discoveredPeripherals.values.sorted { ($0.rssi ?? -999) > ($1.rssi ?? -999) }
+        bluetoothInfo = BluetoothInfo(
+            state: bluetoothStateLabel(centralManager?.state ?? .unknown),
+            authorization: bluetoothAuthorizationLabel(CBCentralManager.authorization),
+            devices: Array(devices.prefix(12)),
+            scannedAt: Date()
+        )
+        Task { await self.syncNow() }
+    }
+
+    private func stopBluetoothScan() {
+        wantsBluetoothScan = false
+        bluetoothScanTask?.cancel()
+        bluetoothScanTask = nil
+        centralManager?.stopScan()
+        bluetoothScanInProgress = false
+    }
+
+    // MARK: - Motion & activity
+
+    private func currentMotionAccess() -> MotionAccessState {
+        switch CMMotionActivityManager.authorizationStatus() {
+        case .authorized: return .authorized
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    func refreshMotionData(force: Bool = false) {
+        guard registration != nil, !motionRefreshInProgress else { return }
+        let now = Date()
+        if !force, now.timeIntervalSince(lastMotionRefreshAt) < 45 { return }
+        lastMotionRefreshAt = now
+        motionRefreshInProgress = true
+        motionAccessError = nil
+
+        let startOfDay = Calendar.current.startOfDay(for: now)
+        let activityAvailable = CMMotionActivityManager.isActivityAvailable()
+        let pedometerAvailable = CMPedometer.isStepCountingAvailable()
+
+        var steps: Int?
+        var distance: Double?
+        var floorsUp: Int?
+        var floorsDown: Int?
+        var activities: [CMMotionActivity] = []
+
+        let group = DispatchGroup()
+        if pedometerAvailable {
+            group.enter()
+            pedometer.queryPedometerData(from: startOfDay, to: now) { data, _ in
+                if let data {
+                    steps = data.numberOfSteps.intValue
+                    distance = data.distance?.doubleValue
+                    floorsUp = data.floorsAscended?.intValue
+                    floorsDown = data.floorsDescended?.intValue
+                }
+                group.leave()
+            }
+        }
+        if activityAvailable {
+            group.enter()
+            motionActivityManager.queryActivityStarting(from: startOfDay, to: now, to: OperationQueue.main) { list, _ in
+                activities = list ?? []
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.motionRefreshInProgress = false
+                let access = self.currentMotionAccess()
+                let available = activityAvailable || pedometerAvailable
+                if access == .denied || access == .restricted {
+                    self.motionAccessError = "Motion & Fitness access is off. Allow PhoneWatch in Settings to share steps and movement."
+                }
+                self.motionInfo = MotionInfo(
+                    steps: steps,
+                    distanceMeters: distance,
+                    floorsAscended: floorsUp,
+                    floorsDescended: floorsDown,
+                    currentActivity: self.activityLabel(for: activities.last),
+                    activityBreakdown: self.activityBreakdown(from: activities, startOfDay: startOfDay, now: now),
+                    authorization: access.rawValue,
+                    available: available,
+                    updatedAt: Date()
+                )
+            }
+        }
+    }
+
+    private func activityLabel(for activity: CMMotionActivity?) -> String? {
+        guard let activity else { return nil }
+        if activity.automotive { return "automotive" }
+        if activity.cycling { return "cycling" }
+        if activity.running { return "running" }
+        if activity.walking { return "walking" }
+        if activity.stationary { return "stationary" }
+        return "unknown"
+    }
+
+    private func activityBreakdown(from activities: [CMMotionActivity], startOfDay: Date, now: Date) -> [ActivityBreakdownItem] {
+        let sorted = activities.sorted { $0.startDate < $1.startDate }
+        guard !sorted.isEmpty else { return [] }
+        var totals: [String: Double] = [:]
+        for (index, activity) in sorted.enumerated() {
+            let rawEnd = index + 1 < sorted.count ? sorted[index + 1].startDate : now
+            let end = min(rawEnd, now)
+            let start = max(activity.startDate, startOfDay)
+            let minutes = max(0, end.timeIntervalSince(start) / 60)
+            guard minutes > 0 else { continue }
+            let type = activityLabel(for: activity) ?? "unknown"
+            totals[type, default: 0] += minutes
+        }
+        return totals
+            .filter { $0.value >= 0.5 }
+            .map { ActivityBreakdownItem(type: $0.key, minutes: ($0.value * 10).rounded() / 10) }
+            .sorted { $0.minutes > $1.minutes }
+    }
+
+    func refreshForegroundSensors() {
+        guard registration != nil else { return }
+        refreshWiFiSSID(force: true)
+        refreshMotionData()
+        if CBCentralManager.authorization == .allowedAlways {
+            requestBluetoothAccessAndScan()
+        }
+    }
+
+    // MARK: - Photo library
+
+    private func currentPhotoAccess() -> PhotoAccessState {
+        mapPhotoStatus(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    }
+
+    private func mapPhotoStatus(_ status: PHAuthorizationStatus) -> PhotoAccessState {
+        switch status {
+        case .authorized: return .authorized
+        case .limited: return .limited
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    func requestPhotoAccess() async {
+        let access = currentPhotoAccess()
+        photoAccess = access
+        photoAccessError = nil
+
+        switch access {
+        case .authorized, .limited:
+            await syncPhotosIfNeeded(force: true)
+        case .notDetermined:
+            let status = await requestPhotoAuthorization()
+            photoAccess = mapPhotoStatus(status)
+            if photoAccess == .authorized || photoAccess == .limited {
+                await syncPhotosIfNeeded(force: true)
+            } else {
+                photoAccessError = "Photos access wasn't granted. Tap Allow Photos to try again, or enable it in Settings."
+            }
+        case .denied, .restricted:
+            photoAccessError = "Photos access is off. Allow PhoneWatch in Settings to share the camera roll."
+        }
+    }
+
+    private func requestPhotoAuthorization() async -> PHAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    func syncPhotosIfNeeded(force: Bool = false) async {
+        guard let registration else { return }
+        let access = currentPhotoAccess()
+        photoAccess = access
+        guard access == .authorized || access == .limited else { return }
+
+        let now = Date()
+        if !force, now.timeIntervalSince(lastPhotoCheckAt) < 30 { return }
+        guard !photoSyncInProgress else { return }
+        lastPhotoCheckAt = now
+
+        let assets = recentPhotoAssets(limit: 12)
+        let signature = assets.map { asset in
+            let stamp = Int((asset.modificationDate ?? asset.creationDate ?? .distantPast).timeIntervalSince1970)
+            return "\(asset.localIdentifier):\(stamp)"
+        }.joined(separator: "|")
+        if !force, signature == lastUploadedPhotoSignature {
+            photoCount = assets.count
+            return
+        }
+
+        photoSyncInProgress = true
+        defer { photoSyncInProgress = false }
+
+        var items: [PhotoUploadItem] = []
+        for asset in assets {
+            if Task.isCancelled { break }
+            if let item = await makePhotoUploadItem(from: asset) {
+                items.append(item)
+            }
+        }
+        if !assets.isEmpty, items.isEmpty {
+            photoAccessError = "Couldn't read photos from the camera roll yet. They may still be downloading from iCloud."
+            return
+        }
+
+        do {
+            try await APIClient.shared.uploadPhotos(
+                deviceId: registration.deviceId,
+                secret: registration.deviceSecret,
+                photos: items
+            )
+            lastUploadedPhotoSignature = signature
+            photoCount = items.count
+            lastPhotoSyncAt = Date()
+            photoAccessError = nil
+        } catch APIError.deviceStopped {
+            handleDeviceStopped()
+        } catch {
+            photoAccessError = "Couldn't upload photos: \(error.localizedDescription)"
+        }
+    }
+
+    private func recentPhotoAssets(limit: Int) -> [PHAsset] {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = limit
+        let result = PHAsset.fetchAssets(with: .image, options: options)
+        var assets: [PHAsset] = []
+        result.enumerateObjects { asset, _, _ in
+            assets.append(asset)
+        }
+        return assets
+    }
+
+    private func makePhotoUploadItem(from asset: PHAsset) async -> PhotoUploadItem? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+
+        final class ResumeOnce {
+            private var finished = false
+            func run(_ block: () -> Void) {
+                guard !finished else { return }
+                finished = true
+                block()
+            }
+        }
+
+        let gate = ResumeOnce()
+        let target = CGSize(width: 480, height: 480)
+        let image: UIImage? = await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: target,
+                contentMode: .aspectFit,
+                options: options
+            ) { image, _ in
+                gate.run {
+                    continuation.resume(returning: image)
+                }
+            }
+        }
+        guard let image, let data = image.jpegData(compressionQuality: 0.6) else { return nil }
+        let width = Int(image.size.width * image.scale)
+        let height = Int(image.size.height * image.scale)
+        return PhotoUploadItem(
+            id: String(asset.localIdentifier.prefix(180)),
+            createdAt: asset.creationDate ?? Date(),
+            width: width,
+            height: height,
+            latitude: asset.location?.coordinate.latitude,
+            longitude: asset.location?.coordinate.longitude,
+            dataUrl: "data:image/jpeg;base64,\(data.base64EncodedString())"
+        )
+    }
 }
 
 // MARK: - CLLocationManagerDelegate
@@ -563,11 +1089,13 @@ extension MonitorEngine: CLLocationManagerDelegate {
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             startLocationUpdatesIfPermitted()
+            refreshWiFiSSID(force: true)
             if location == nil {
                 manager.requestLocation()
             }
         case .denied, .restricted:
             manager.stopUpdatingLocation()
+            manager.stopMonitoringSignificantLocationChanges()
         default:
             break
         }
@@ -582,5 +1110,49 @@ extension MonitorEngine: CLLocationManagerDelegate {
         if let clError = error as? CLError, clError.code == .denied {
             locationStatus = manager.authorizationStatus
         }
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+
+extension MonitorEngine: CBCentralManagerDelegate {
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        updateBluetoothInfoFromManager()
+        if central.state == .poweredOn, wantsBluetoothScan {
+            startBluetoothScan()
+        } else if central.state != .poweredOn {
+            bluetoothScanTask?.cancel()
+            bluetoothScanTask = nil
+            bluetoothScanInProgress = false
+        }
+    }
+
+    func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        guard let name = (peripheral.name ?? advertisedName)?.pwNilIfEmpty else { return }
+
+        let identifier = peripheral.identifier.uuidString
+        let rawRSSI = RSSI.intValue
+        let rssi: Int? = (rawRSSI == 0 || rawRSSI == 127) ? nil : rawRSSI
+        let connectable = advertisementData[CBAdvertisementDataIsConnectable] as? Bool
+
+        if let existing = discoveredPeripherals[identifier],
+           let oldRSSI = existing.rssi,
+           let newRSSI = rssi,
+           oldRSSI >= newRSSI {
+            return
+        }
+
+        discoveredPeripherals[identifier] = BluetoothPeripheral(
+            identifier: identifier,
+            name: String(name.prefix(60)),
+            rssi: rssi,
+            isConnectable: connectable
+        )
     }
 }

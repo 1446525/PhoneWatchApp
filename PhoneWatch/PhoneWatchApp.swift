@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         BackgroundRefresh.shared.register()
+        // A location relaunch happens in the background before any scene exists, so start the
+        // monitor here to keep significant-change monitoring and syncing alive while the app is closed.
+        _ = AppModel.shared
         return true
     }
 }
@@ -28,7 +31,6 @@ struct PhoneWatchApp: App {
                 .environmentObject(app)
                 .environmentObject(app.monitor)
                 .tint(.pwMint)
-                .preferredColorScheme(.dark)
         }
     }
 }

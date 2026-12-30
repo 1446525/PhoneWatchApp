@@ -25,8 +25,10 @@ struct DeviceTab: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 locationCard
+                movementCard
                 detailsCard
                 statusCard
+                bluetoothCard
                 rhythmCard
             }
             .padding(.horizontal, 16)
@@ -172,6 +174,8 @@ struct DeviceTab: View {
 
             networkRow
             rowDivider
+            PWDetailRow(label: "Wi-Fi network", value: wifiNameLabel)
+            rowDivider
             PWDetailRow(label: "Low Power Mode", value: snapshot.battery.isLowPowerMode ? "On" : "Off")
             rowDivider
             PWDetailRow(label: "Device state", value: thermalLabel)
@@ -240,6 +244,224 @@ struct DeviceTab: View {
         if snapshot.network.isConstrained { return "Low Data Mode may be on." }
         if snapshot.network.isExpensive { return "Metered connection." }
         return "Connected with a fast, unmetered link."
+    }
+
+    private var wifiNameLabel: String {
+        if let ssid = snapshot.network.wifiSSID?.pwNilIfEmpty {
+            return ssid
+        }
+        return snapshot.network.interface == "wifi" ? "Unavailable" : "—"
+    }
+
+    // MARK: - Movement & activity
+
+    @ViewBuilder
+    private var movementCard: some View {
+        if let motion = snapshot.motion {
+            VStack(alignment: .leading, spacing: 14) {
+                PWSectionHeader(
+                    kicker: "Movement",
+                    title: "Activity today",
+                    trailingText: motion.updatedAt.map { PWFormatter.relative($0) }
+                )
+                if motion.authorization == "authorized", motion.available {
+                    HStack(spacing: 10) {
+                        motionStat(title: "Steps", value: motion.steps.map { "\($0)" } ?? "—", icon: "figure.walk")
+                        motionStat(title: "Distance", value: motion.distanceMeters.map { String(format: "%.1f km", $0 / 1000) } ?? "—", icon: "point.topleft.down.to.point.bottomright.curvepath")
+                        motionStat(title: "Floors", value: motion.floorsAscended.map { "\($0)" } ?? "—", icon: "stairs")
+                    }
+                    if let current = motion.currentActivity {
+                        HStack(spacing: 10) {
+                            Image(systemName: activitySymbol(current))
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color.pwMint)
+                                .frame(width: 38, height: 38)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.pwMint.opacity(0.12))
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Right now")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .tracking(0.9)
+                                    .foregroundStyle(Color.pwSecondary)
+                                Text(activityDisplayName(current))
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(Color.pwText)
+                            }
+                            Spacer()
+                        }
+                        .padding(13)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color.pwCardRaised)
+                        )
+                    }
+                    if !motion.activityBreakdown.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("TIME BY ACTIVITY")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .tracking(1.0)
+                                .foregroundStyle(Color.pwSecondary)
+                            ForEach(motion.activityBreakdown.prefix(5)) { item in
+                                HStack(spacing: 10) {
+                                    Image(systemName: activitySymbol(item.type))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(Color.pwSecondary)
+                                        .frame(width: 22)
+                                    Text(activityDisplayName(item.type))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Color.pwText)
+                                    Spacer(minLength: 8)
+                                    Text(PWFormatter.formatDurationLong(item.minutes * 60))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(Color.pwSecondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color.pwCardRaised)
+                        )
+                    }
+                } else {
+                    PWEmptyState(
+                        icon: "figure.walk",
+                        title: motion.authorization == "denied" || motion.authorization == "restricted" ? "Motion access is off" : "No movement data yet",
+                        message: motion.authorization == "denied" || motion.authorization == "restricted"
+                            ? "Allow Motion & Fitness in PhoneWatch on the monitored phone to share steps and activity."
+                            : "Steps, distance, floors and activity appear here after the monitored phone shares Motion & Fitness data."
+                    )
+                }
+            }
+            .pwCard()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                PWSectionHeader(kicker: "Movement", title: "Activity today", trailingText: "Waiting")
+                PWEmptyState(
+                    icon: "figure.walk",
+                    title: "No movement data yet",
+                    message: "Open the admin area on the monitored phone and allow Motion & Fitness."
+                )
+            }
+            .pwCard()
+        }
+    }
+
+    private func motionStat(title: String, value: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.pwSecondary)
+            Text(value)
+                .font(.system(size: 20, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.pwText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(title.uppercased())
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Color.pwSecondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.pwCardRaised)
+        )
+    }
+
+    // MARK: - Bluetooth
+
+    @ViewBuilder
+    private var bluetoothCard: some View {
+        if let bluetooth = snapshot.bluetooth {
+            VStack(alignment: .leading, spacing: 14) {
+                PWSectionHeader(
+                    kicker: "Wireless",
+                    title: "Bluetooth",
+                    trailingText: bluetoothLabel(bluetooth)
+                )
+                if bluetooth.devices.isEmpty {
+                    PWEmptyState(
+                        icon: "dot.radiowaves.left.and.right",
+                        title: "No nearby devices seen",
+                        message: bluetoothMessage(bluetooth)
+                    )
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(bluetooth.devices.prefix(10).enumerated()), id: \.element.id) { index, device in
+                            HStack(spacing: 12) {
+                                Image(systemName: "wave.3.right.circle.fill")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(Color.pwBlue)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Color.pwText)
+                                        .lineLimit(1)
+                                    Text(device.isConnectable == true ? "Nearby · connectable" : "Nearby Bluetooth device")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Color.pwSecondary)
+                                }
+                                Spacer(minLength: 8)
+                                if let rssi = device.rssi {
+                                    Text("\(rssi) dBm")
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(Color.pwTertiary)
+                                }
+                            }
+                            .padding(.vertical, 10)
+                            if index < min(10, bluetooth.devices.count) - 1 {
+                                Divider().overlay(Color.pwStroke)
+                            }
+                        }
+                    }
+                }
+                Text("iOS hides system Bluetooth connections from apps. PhoneWatch lists nearby Bluetooth Low Energy devices it can discover while scanning.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.pwTertiary)
+                    .lineSpacing(2)
+            }
+            .pwCard()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                PWSectionHeader(kicker: "Wireless", title: "Bluetooth", trailingText: "Waiting")
+                PWEmptyState(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "No Bluetooth data yet",
+                    message: "Open the admin area on the monitored phone and allow Bluetooth, then scan nearby devices."
+                )
+            }
+            .pwCard()
+        }
+    }
+
+    private func bluetoothLabel(_ info: BluetoothInfo) -> String {
+        switch info.state {
+        case "poweredOn": return "On"
+        case "poweredOff": return "Off"
+        case "unauthorized": return "Not allowed"
+        default: return "Unknown"
+        }
+    }
+
+    private func bluetoothMessage(_ info: BluetoothInfo) -> String {
+        switch info.state {
+        case "poweredOn":
+            if info.authorization == "denied" || info.authorization == "restricted" {
+                return "Bluetooth is on, but PhoneWatch doesn't have permission to scan."
+            }
+            return "No nearby discoverable BLE devices were seen during the last scan."
+        case "poweredOff":
+            return "Bluetooth is turned off on the monitored phone."
+        case "unauthorized":
+            return "Bluetooth permission is off on the monitored phone."
+        default:
+            return "Bluetooth state hasn't been reported yet."
+        }
     }
 
     // MARK: - Battery rhythm

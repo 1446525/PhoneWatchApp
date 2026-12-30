@@ -7,7 +7,7 @@
 		<string>com.phonewatch.monitor.refresh</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>PhoneWatch</string>
+	<string>google</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -20,17 +20,25 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>PhoneWatch checks nearby Bluetooth devices and the Bluetooth connection state to share with your paired dashboard.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>PhoneWatch keeps sharing this phone's location with your paired dashboard in the background, even while the app is closed.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>PhoneWatch shares this phone's location with your paired dashboard so you can see where it is.</string>
-	<key>UIDeviceFamily</key>
-	<array>
-		<integer>1</integer>
-		<integer>2</integer>
-	</array>
+	<key>NSMotionUsageDescription</key>
+	<string>PhoneWatch shares steps, distance and movement activity with your paired dashboard.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>PhoneWatch shares recent photos from this phone's camera roll with your paired dashboard.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
 		<string>location</string>
+	</array>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

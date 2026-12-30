@@ -11,6 +11,9 @@ struct SafeBrowserView: View {
     @StateObject private var browser = BrowserController()
     @FocusState private var addressFocused: Bool
 
+    /// When set, an ellipsis menu button appears in the navigation bar and calls this closure.
+    var onAdminRequest: (() -> Void)? = nil
+
     var body: some View {
         ZStack {
             Color.pwBackground.ignoresSafeArea()
@@ -29,11 +32,23 @@ struct SafeBrowserView: View {
                 }
             }
         }
-        .navigationTitle("Browser")
+        .navigationTitle(browser.currentURL == nil ? "Browser" : browser.pageTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.pwBackground, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
+            if let onAdminRequest {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        onAdminRequest()
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.pwText)
+                    }
+                    .accessibilityLabel("Browser menu")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     browser.reload()

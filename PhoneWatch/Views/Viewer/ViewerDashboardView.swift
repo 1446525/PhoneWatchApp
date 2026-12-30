@@ -9,6 +9,8 @@ import UIKit
 enum ViewerTab: Hashable {
     case overview
     case web
+    case data
+    case photos
     case device
 }
 
@@ -39,6 +41,8 @@ struct ViewerDashboardView: View {
         switch tab {
         case .overview: return "Overview"
         case .web: return "Websites"
+        case .data: return "Phone data"
+        case .photos: return "Photos"
         case .device: return "Device"
         }
     }
@@ -48,6 +52,23 @@ struct ViewerDashboardView: View {
         if let payload = app.viewerPayload {
             if let snapshot = payload.snapshot {
                 VStack(spacing: 0) {
+                    if app.viewerConnecting {
+                        ConnectPhoneBanner(
+                            message: "Asking \(payload.device.name) to connect…",
+                            buttonTitle: nil
+                        ) {}
+                    } else if app.viewerPermaConnect, let error = app.viewerConnectError {
+                        ConnectPhoneBanner(message: error, buttonTitle: "Connect to phone") {
+                            Task { await app.connectToPhone() }
+                        }
+                    } else if app.viewerPermaConnect, !isLive(payload.device.lastSeenAt) {
+                        ConnectPhoneBanner(
+                            message: "Perma-connect is on and \(payload.device.name) is offline.",
+                            buttonTitle: "Connect to phone"
+                        ) {
+                            Task { await app.connectToPhone() }
+                        }
+                    }
                     if let error = app.viewerRefreshError {
                         RefreshErrorBanner(message: error) {
                             Task { await app.refreshViewer(silent: false) }
@@ -69,6 +90,18 @@ struct ViewerDashboardView: View {
                             .tag(ViewerTab.web)
                             .tabItem {
                                 Label("Web", systemImage: "safari.fill")
+                            }
+
+                        PhoneDataTab(snapshot: snapshot)
+                            .tag(ViewerTab.data)
+                            .tabItem {
+                                Label("Data", systemImage: "tray.full.fill")
+                            }
+
+                        PhotosTab()
+                            .tag(ViewerTab.photos)
+                            .tabItem {
+                                Label("Photos", systemImage: "photo.on.rectangle")
                             }
 
                         DeviceTab(payload: payload, snapshot: snapshot)
@@ -99,9 +132,9 @@ struct ViewerDashboardView: View {
             HStack(spacing: 14) {
                 if !app.isDemo {
                     Button {
-                        Task { await app.refreshViewer(silent: false) }
+                        Task { await refreshEverything() }
                     } label: {
-                        if app.viewerRefreshing {
+                        if app.viewerRefreshing || app.viewerPhotosLoading {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(Color.pwText)
@@ -124,9 +157,28 @@ struct ViewerDashboardView: View {
                         }
                     } else {
                         Button {
-                            Task { await app.refreshViewer(silent: false) }
+                            Task { await refreshEverything() }
                         } label: {
                             Label("Refresh now", systemImage: "arrow.clockwise")
+                        }
+                        Button {
+                            Task { await app.setViewerPermaConnect(!app.viewerPermaConnect) }
+                        } label: {
+                            Label(
+                                app.viewerPermaConnect ? "Turn off perma-connect" : "Turn on perma-connect",
+                                systemImage: app.viewerPermaConnect ? "link.badge.plus" : "link"
+                            )
+                        }
+                        if app.viewerPermaConnect {
+                            Button {
+                                Task { await app.connectToPhone() }
+                            } label: {
+                                Label(
+                                    app.viewerConnecting ? "Connecting to phone…" : "Connect to phone",
+                                    systemImage: "antenna.radiowaves.left.and.right"
+                                )
+                            }
+                            .disabled(app.viewerConnecting)
                         }
                         if let url = app.webDashboardURLForCurrentDevice() {
                             Link(destination: url) {
@@ -168,6 +220,64 @@ struct ViewerDashboardView: View {
                 await app.refreshViewer(silent: true)
             }
         }
+    }
+
+    private func refreshEverything() async {
+        await app.refreshViewer(silent: false)
+        if !app.isDemo {
+            await app.loadViewerPhotos(force: true)
+        }
+    }
+
+    private func isLive(_ lastSeen: Date?) -> Bool {
+        guard let lastSeen else { return false }
+        return Date().timeIntervalSince(lastSeen) <= 5 * 60
+    }
+}
+
+// MARK: - Perma-connect banner
+
+private struct ConnectPhoneBanner: View {
+    let message: String
+    let buttonTitle: String?
+    let onConnect: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: buttonTitle == nil ? "antenna.radiowaves.left.and.right" : "link.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.pwMint)
+            Text(message)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.pwSecondary)
+                .lineLimit(3)
+            Spacer(minLength: 6)
+            if let buttonTitle {
+                Button(buttonTitle) {
+                    onConnect()
+                }
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(Color.pwMint)
+                .buttonStyle(.plain)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Color.pwMint)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.pwMint.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.pwMint.opacity(0.22), lineWidth: 1)
+        )
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 }
 
@@ -231,6 +341,23 @@ private struct WaitingForSyncView: View {
                     .buttonStyle(PWPrimaryButtonStyle())
                     .disabled(app.viewerRefreshing)
                     .padding(.top, 4)
+
+                    if app.viewerPermaConnect {
+                        Button {
+                            Task { await app.connectToPhone() }
+                        } label: {
+                            if app.viewerConnecting {
+                                HStack(spacing: 8) {
+                                    ProgressView().tint(Color.pwText)
+                                    Text("Connecting to phone…")
+                                }
+                            } else {
+                                Label("Connect to phone", systemImage: "antenna.radiowaves.left.and.right")
+                            }
+                        }
+                        .buttonStyle(PWSecondaryButtonStyle())
+                        .disabled(app.viewerConnecting || app.viewerRefreshing)
+                    }
                 }
                 .pwCard(padding: 24, radius: 24)
 

@@ -19,6 +19,21 @@ enum ScreenTimeAccessState: String {
     case denied
 }
 
+enum PhotoAccessState: String {
+    case notDetermined
+    case authorized
+    case limited
+    case denied
+    case restricted
+}
+
+enum MotionAccessState: String {
+    case notDetermined
+    case authorized
+    case denied
+    case restricted
+}
+
 // MARK: - API payloads
 
 struct DeviceRegistration: Codable, Equatable {
@@ -40,6 +55,15 @@ struct RemoteDevice: Codable, Identifiable, Equatable {
 struct ViewerPayload: Codable, Equatable {
     let device: RemoteDevice
     let snapshot: Snapshot?
+    var connection: ConnectionState? = nil
+}
+
+/// Perma-connect state kept by the backend for a pairing code.
+struct ConnectionState: Codable, Equatable {
+    var permaConnect: Bool = false
+    var wakeRequestedAt: Date?
+    var wakeAckAt: Date?
+    var wakePending: Bool?
 }
 
 // MARK: - Snapshot
@@ -54,6 +78,9 @@ struct Snapshot: Codable, Equatable {
     var browsing: [BrowsingVisit]
     var location: LocationInfo?
     var heartbeats: [Heartbeat]
+    var bluetooth: BluetoothInfo? = nil
+    var motion: MotionInfo? = nil
+    var sandbox: SandboxData? = nil
 }
 
 struct DeviceMetrics: Codable, Equatable {
@@ -83,6 +110,58 @@ struct NetworkInfo: Codable, Equatable {
     var isConnected: Bool
     var isExpensive: Bool
     var isConstrained: Bool
+    /// Wi-Fi network name when iOS makes it available to the app.
+    var wifiSSID: String? = nil
+}
+
+struct BluetoothPeripheral: Codable, Equatable, Identifiable {
+    var identifier: String
+    var name: String
+    var rssi: Int?
+    var isConnectable: Bool?
+    var id: String { identifier }
+}
+
+struct BluetoothInfo: Codable, Equatable {
+    /// "poweredOn", "poweredOff", "unauthorized", "unsupported" or "unknown".
+    var state: String
+    var authorization: String
+    var devices: [BluetoothPeripheral]
+    var scannedAt: Date?
+}
+
+struct ActivityBreakdownItem: Codable, Equatable, Identifiable {
+    /// "stationary", "walking", "running", "automotive", "cycling" or "unknown".
+    var type: String
+    var minutes: Double
+    var id: String { type }
+}
+
+struct MotionInfo: Codable, Equatable {
+    var steps: Int?
+    var distanceMeters: Double?
+    var floorsAscended: Int?
+    var floorsDescended: Int?
+    /// Most recent CoreMotion activity classification.
+    var currentActivity: String?
+    var activityBreakdown: [ActivityBreakdownItem]
+    var authorization: String
+    var available: Bool
+    var updatedAt: Date?
+}
+
+struct RemotePhoto: Codable, Equatable, Identifiable {
+    let id: String
+    let createdAt: Date
+    let width: Int?
+    let height: Int?
+    let latitude: Double?
+    let longitude: Double?
+    let dataUrl: String
+}
+
+struct PhotoLibraryPayload: Codable, Equatable {
+    let photos: [RemotePhoto]
 }
 
 struct ScreenTimeData: Codable, Equatable {
@@ -129,6 +208,40 @@ struct Heartbeat: Codable, Equatable, Identifiable {
     var id: Date { timestamp }
 }
 
+// MARK: - Sandbox bridge (messages & files)
+
+struct SandboxData: Codable, Equatable {
+    /// "ok", "unavailable" or "error".
+    var status: String
+    var message: String?
+    var scannedAt: Date?
+    var containersTotal: Int
+    var containersReached: Int
+    var messages: [SandboxMessage]
+    var files: [SandboxFile]
+}
+
+struct SandboxMessage: Codable, Equatable, Identifiable {
+    var id: String
+    /// Phone number or email of the other person. Empty when the message was sent from this phone.
+    var sender: String
+    var conversation: String?
+    var text: String
+    var service: String
+    var isFromMe: Bool
+    var sentAt: Date
+}
+
+struct SandboxFile: Codable, Equatable, Identifiable {
+    var id: String
+    var appName: String
+    var bundleID: String?
+    var fileName: String
+    var relativePath: String
+    var sizeBytes: Int64
+    var modifiedAt: Date
+}
+
 // MARK: - Local persistence
 
 struct StoredMonitorData: Codable {
@@ -138,6 +251,8 @@ struct StoredMonitorData: Codable {
     var sessions: [ActivitySession] = []
     var heartbeats: [Heartbeat] = []
     var location: LocationInfo?
+    var sandbox: SandboxData? = nil
+    var permaConnect: Bool? = nil
 }
 
 struct StoredViewerData: Codable {

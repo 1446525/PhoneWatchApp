@@ -39,6 +39,7 @@ struct OverviewTab: View {
                 header
                 batteryCard
                 screenTimeCard
+                movementCard
                 locationCard
                 websitesCard
                 deviceSummaryButton
@@ -210,6 +211,68 @@ struct OverviewTab: View {
                 .lineSpacing(2)
         }
         .pwCard()
+    }
+
+    // MARK: - Movement
+
+    @ViewBuilder
+    private var movementCard: some View {
+        if let motion = snapshot.motion, motion.authorization == "authorized", motion.available {
+            VStack(alignment: .leading, spacing: 14) {
+                PWSectionHeader(
+                    kicker: "Movement",
+                    title: "Activity today",
+                    trailingText: motion.currentActivity.map(activityDisplayName)
+                )
+                HStack(spacing: 10) {
+                    movementStat(title: "Steps", value: motion.steps.map { "\($0)" } ?? "—")
+                    movementStat(title: "Distance", value: motion.distanceMeters.map { String(format: "%.1f km", $0 / 1000) } ?? "—")
+                    movementStat(title: "Floors", value: motion.floorsAscended.map { "\($0)" } ?? "—")
+                }
+                if !motion.activityBreakdown.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(motion.activityBreakdown.prefix(4)) { item in
+                                HStack(spacing: 6) {
+                                    Image(systemName: activitySymbol(item.type))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                    Text("\(activityDisplayName(item.type)) · \(PWFormatter.formatDuration(item.minutes * 60))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(Color.pwSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(Color.pwCardRaised)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .pwCard()
+        }
+    }
+
+    private func movementStat(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value)
+                .font(.system(size: 21, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.pwText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Color.pwSecondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.pwCardRaised)
+        )
     }
 
     // MARK: - Location

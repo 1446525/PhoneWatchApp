@@ -8,6 +8,7 @@ import Foundation
 enum APIError: LocalizedError {
     case invalidCode
     case invalidResponse
+    case deviceStopped
     case server(String)
     case network(String)
     case message(String)
@@ -18,10 +19,43 @@ enum APIError: LocalizedError {
             return "Enter the full 8-character pairing code."
         case .invalidResponse:
             return "PhoneWatch returned an unexpected response. Try again."
+        case .deviceStopped:
+            return "Sharing was stopped from the web dashboard."
         case .server(let message), .network(let message), .message(let message):
             return message
         }
     }
+}
+
+struct PhotoUploadItem: Encodable {
+    let id: String
+    let createdAt: Date
+    let width: Int
+    let height: Int
+    let latitude: Double?
+    let longitude: Double?
+    let dataUrl: String
+}
+
+private struct PhotoUploadRequest: Encodable {
+    let capturedAt: Date
+    let photos: [PhotoUploadItem]
+}
+
+struct PushSnapshotResult {
+    let connection: ConnectionState?
+    let woke: Bool
+}
+
+private struct PushSnapshotResponse: Decodable {
+    let ok: Bool?
+    let woke: Bool?
+    let connection: ConnectionState?
+}
+
+private struct ConnectionResponse: Decodable {
+    let ok: Bool?
+    let connection: ConnectionState?
 }
 
 struct APIClient {
@@ -75,14 +109,67 @@ struct APIClient {
         }
     }
 
-    func pushSnapshot(deviceId: String, secret: String, snapshot: Snapshot) async throws {
+    @discardableResult
+    func pushSnapshot(deviceId: String, secret: String, snapshot: Snapshot) async throws -> PushSnapshotResult {
         var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/snapshot"))
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         request.httpBody = try APIJSON.encoder().encode(snapshot)
-        _ = try await send(request)
+        let data = try await send(request, treatNotFoundAsStopped: true)
+        let decoded = try? APIJSON.decoder().decode(PushSnapshotResponse.self, from: data)
+        return PushSnapshotResult(connection: decoded?.connection, woke: decoded?.woke ?? false)
+    }
+
+    func setPermaConnect(code rawCode: String, enabled: Bool) async throws -> ConnectionState? {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/perma"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(["enabled": enabled])
+        let data = try await send(request)
+        return (try? APIJSON.decoder().decode(ConnectionResponse.self, from: data))?.connection
+    }
+
+    func requestPhoneConnect(code rawCode: String) async throws -> ConnectionState? {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/connect"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = Data("{}".utf8)
+        let data = try await send(request)
+        return (try? APIJSON.decoder().decode(ConnectionResponse.self, from: data))?.connection
+    }
+
+    func uploadPhotos(deviceId: String, secret: String, photos: [PhotoUploadItem]) async throws {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/photos"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try APIJSON.encoder().encode(
+            PhotoUploadRequest(capturedAt: Date(), photos: photos)
+        )
+        _ = try await send(request, treatNotFoundAsStopped: true)
+    }
+
+    func fetchPhotos(code rawCode: String) async throws -> [RemotePhoto] {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/photos"))
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await send(request)
+        do {
+            return try APIJSON.decoder().decode(PhotoLibraryPayload.self, from: data).photos
+        } catch {
+            throw APIError.invalidResponse
+        }
     }
 
     func fetchDashboard(code rawCode: String) async throws -> ViewerPayload {
@@ -101,7 +188,7 @@ struct APIClient {
 
     // MARK: - Transport
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    private func send(_ request: URLRequest, treatNotFoundAsStopped: Bool = false) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -120,6 +207,9 @@ struct APIClient {
         }
 
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 404, treatNotFoundAsStopped {
+                throw APIError.deviceStopped
+            }
             let serverMessage = (try? JSONDecoder().decode(ServerError.self, from: data))?.error
             if http.statusCode == 404 {
                 throw APIError.server("No phone is paired with that code. Check the code on the monitored phone.")

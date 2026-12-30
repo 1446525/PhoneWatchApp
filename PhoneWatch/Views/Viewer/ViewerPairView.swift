@@ -9,6 +9,7 @@ import UIKit
 struct ViewerPairView: View {
     @EnvironmentObject private var app: AppModel
     @State private var code = ""
+    @State private var permaConnect = false
     @State private var localError: String?
     @FocusState private var codeFocused: Bool
 
@@ -148,6 +149,43 @@ struct ViewerPairView: View {
                     }
 
                     Button {
+                        permaConnect.toggle()
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: permaConnect ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 21, weight: .semibold))
+                                .foregroundStyle(permaConnect ? Color.pwMint : Color.pwSecondary)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Perma-connect")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Color.pwText)
+                                Text("Keep this phone permanently connected. Even if it powers off or restarts, tap Connect to phone and it reconnects.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color.pwSecondary)
+                                    .lineSpacing(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color.pwCard)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(permaConnect ? Color.pwMint.opacity(0.45) : Color.pwStroke, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PWPressButtonStyle())
+                    .padding(.top, 16)
+                    .accessibilityLabel("Perma-connect")
+                    .accessibilityValue(permaConnect ? "On" : "Off")
+
+                    Button {
                         connect()
                     } label: {
                         if app.viewerLoading {
@@ -217,6 +255,7 @@ struct ViewerPairView: View {
             if let saved = app.viewerCode, code.isEmpty {
                 code = PWFormatter.formatCode(saved)
             }
+            permaConnect = app.viewerPermaConnect
         }
     }
 
@@ -246,7 +285,7 @@ struct ViewerPairView: View {
         }
         localError = nil
         Task {
-            _ = await app.startViewer(rawCode: raw)
+            _ = await app.startViewer(rawCode: raw, permaConnect: permaConnect)
         }
     }
 }

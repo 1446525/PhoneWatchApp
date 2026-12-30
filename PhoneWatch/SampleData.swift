@@ -80,6 +80,103 @@ enum SampleData {
             lastSeenAt: now.addingTimeInterval(-90)
         )
 
+        let sandboxMessages: [SandboxMessage] = [
+            SandboxMessage(
+                id: "demo-msg-1",
+                sender: "+1 (415) 555-0134",
+                conversation: "+1 (415) 555-0134",
+                text: "Are you still coming to dinner on Friday?",
+                service: "iMessage",
+                isFromMe: false,
+                sentAt: now.addingTimeInterval(-38 * 60)
+            ),
+            SandboxMessage(
+                id: "demo-msg-2",
+                sender: "",
+                conversation: "+1 (415) 555-0134",
+                text: "Yes! I'll be there around 7.",
+                service: "iMessage",
+                isFromMe: true,
+                sentAt: now.addingTimeInterval(-30 * 60)
+            ),
+            SandboxMessage(
+                id: "demo-msg-3",
+                sender: "+1 (415) 555-0177",
+                conversation: "+1 (415) 555-0177",
+                text: "Can you send me the photos from the weekend?",
+                service: "SMS",
+                isFromMe: false,
+                sentAt: now.addingTimeInterval(-26 * 60 * 60)
+            ),
+            SandboxMessage(
+                id: "demo-msg-4",
+                sender: "",
+                conversation: "+1 (415) 555-0177",
+                text: "Sure, I'll share them tonight.",
+                service: "SMS",
+                isFromMe: true,
+                sentAt: now.addingTimeInterval(-25 * 60 * 60)
+            ),
+            SandboxMessage(
+                id: "demo-msg-5",
+                sender: "+1 (415) 555-0199",
+                conversation: "Oakridge School",
+                text: "Reminder: the permission slip is due Monday.",
+                service: "SMS",
+                isFromMe: false,
+                sentAt: now.addingTimeInterval(-52 * 60 * 60)
+            )
+        ]
+
+        let sandboxFiles: [SandboxFile] = [
+            SandboxFile(
+                id: "demo-file-1",
+                appName: "Files",
+                bundleID: "com.apple.DocumentsApp",
+                fileName: "Soccer schedule.pdf",
+                relativePath: "Documents/Soccer schedule.pdf",
+                sizeBytes: 1_240_000,
+                modifiedAt: now.addingTimeInterval(-2 * 60 * 60)
+            ),
+            SandboxFile(
+                id: "demo-file-2",
+                appName: "Numbers",
+                bundleID: "com.apple.iWork.Numbers",
+                fileName: "Budget 2026.numbers",
+                relativePath: "Documents/Budget 2026.numbers",
+                sizeBytes: 482_000,
+                modifiedAt: now.addingTimeInterval(-24 * 60 * 60)
+            ),
+            SandboxFile(
+                id: "demo-file-3",
+                appName: "Notes",
+                bundleID: "com.apple.mobilenotes",
+                fileName: "Trip notes.md",
+                relativePath: "Documents/Trip notes.md",
+                sizeBytes: 4_100,
+                modifiedAt: now.addingTimeInterval(-72 * 60 * 60)
+            ),
+            SandboxFile(
+                id: "demo-file-4",
+                appName: "Files",
+                bundleID: "com.apple.DocumentsApp",
+                fileName: "Resume.pdf",
+                relativePath: "Documents/Resume.pdf",
+                sizeBytes: 214_000,
+                modifiedAt: now.addingTimeInterval(-5 * 24 * 60 * 60)
+            )
+        ]
+
+        let sandbox = SandboxData(
+            status: "ok",
+            message: nil,
+            scannedAt: now.addingTimeInterval(-90),
+            containersTotal: 118,
+            containersReached: 112,
+            messages: sandboxMessages,
+            files: sandboxFiles
+        )
+
         let snapshot = Snapshot(
             capturedAt: now.addingTimeInterval(-90),
             device: DeviceMetrics(
@@ -95,7 +192,13 @@ enum SampleData {
                 locale: "en_US"
             ),
             battery: BatteryInfo(level: 0.72, state: "unplugged", isLowPowerMode: false),
-            network: NetworkInfo(interface: "wifi", isConnected: true, isExpensive: false, isConstrained: false),
+            network: NetworkInfo(
+                interface: "wifi",
+                isConnected: true,
+                isExpensive: false,
+                isConstrained: false,
+                wifiSSID: "Home Wi-Fi"
+            ),
             screenTime: ScreenTimeData(todaySeconds: todayTracked, daily: daily, sessions: sessions),
             browsing: browsing,
             location: LocationInfo(
@@ -106,7 +209,34 @@ enum SampleData {
                 placeName: "San Francisco, CA",
                 updatedAt: now.addingTimeInterval(-180)
             ),
-            heartbeats: heartbeats
+            heartbeats: heartbeats,
+            bluetooth: BluetoothInfo(
+                state: "poweredOn",
+                authorization: "allowed",
+                devices: [
+                    BluetoothPeripheral(identifier: "demo-airpods", name: "AirPods Pro", rssi: -48, isConnectable: true),
+                    BluetoothPeripheral(identifier: "demo-watch", name: "Apple Watch", rssi: -61, isConnectable: true),
+                    BluetoothPeripheral(identifier: "demo-speaker", name: "Living Room Speaker", rssi: -74, isConnectable: false)
+                ],
+                scannedAt: now.addingTimeInterval(-240)
+            ),
+            motion: MotionInfo(
+                steps: 6420,
+                distanceMeters: 4820,
+                floorsAscended: 8,
+                floorsDescended: 7,
+                currentActivity: "walking",
+                activityBreakdown: [
+                    ActivityBreakdownItem(type: "stationary", minutes: 184),
+                    ActivityBreakdownItem(type: "walking", minutes: 52),
+                    ActivityBreakdownItem(type: "automotive", minutes: 26),
+                    ActivityBreakdownItem(type: "running", minutes: 11)
+                ],
+                authorization: "authorized",
+                available: true,
+                updatedAt: now.addingTimeInterval(-240)
+            ),
+            sandbox: sandbox
         )
 
         return ViewerPayload(device: device, snapshot: snapshot)
