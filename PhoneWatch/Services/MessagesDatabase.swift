@@ -129,7 +129,8 @@ enum MessagesDatabase {
                     text: String(body.prefix(240)),
                     service: service,
                     isFromMe: fromMe,
-                    sentAt: sentAt
+                    sentAt: sentAt,
+                    source: "Messages"
                 )
             )
             if messages.count >= limit { break }

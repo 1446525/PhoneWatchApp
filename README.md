@@ -12,13 +12,16 @@ PhoneWatch turns two iPhones into a private monitoring pair. Install it on the p
 - **Screen time** — time tracked today and over the last seven days.
 - **Screen Time access** — the monitored phone asks for Apple's Screen Time (Family Controls) permission when monitoring starts, with controls in the admin area to request it again or open Settings.
 - **Websites visited** — pages opened in PhoneWatch's built-in browser, with title, domain, path and time, grouped by day.
+- **DNS blocking** — block up to 50 domains from the web dashboard without a DNS server, VPN, or DNS profile. The paired phone receives the list on its next sync and applies it through Apple's Screen Time web content filter (`ManagedSettingsStore.webContent.blockedByFilter`), with PhoneWatch's built-in browser enforcing the same list locally. Blocking outside PhoneWatch (Safari and WebKit apps) needs Screen Time access on the paired phone; its DNS and network settings are never changed. Subdomains of a blocked domain are blocked too.
 - **Camera roll previews** — thumbnails of the 12 most recent photos from the monitored phone's photo library, with a full-screen viewer in the main app and a lightbox on the web dashboard.
 - **Wi-Fi & Bluetooth** — the current Wi-Fi network name (Access WiFi Information entitlement) and nearby Bluetooth Low Energy devices the phone can discover, plus the Bluetooth radio state.
+- **Remote Wi-Fi & Bluetooth switches** — the web dashboard's **Wi-Fi & Bluetooth** card queues on/off commands for the monitored phone. Commands are delivered on the phone's next sync (about every 10 seconds while PhoneWatch is open). On the phone, `RemoteControlManager` tries the system's private `MobileWiFi` (`WiFiManagerClientSetPower`) and `BluetoothManager` (`setPowered:`/`setEnabled:`) frameworks to toggle the radios directly; if iOS blocks those calls, it opens the matching Wi-Fi or Bluetooth screen in Settings as a fallback. Turning Wi-Fi off keeps the phone reachable only while it still has cellular data.
 - **Movement & activity** — today's steps, distance, floors and walking/running/driving breakdown from Apple's Motion & Fitness data.
 - **Browser-first monitor app** — on the monitored phone the app opens as a browser. Tap the menu (…) button and enter admin code **2580** to unlock all sharing details and permission controls. The admin area locks again in the background. Sharing can only be stopped from the web dashboard's **Stop monitoring** button; the monitored phone clears itself on its next sync.
-- **Messages & files** — recent messages and the documents apps keep in their Documents folders on the monitored phone, read with an App Group sandbox bridge (see below), shown in the viewer's Data tab and on the web dashboard.
+- **Messages, browser history, apps & more** — read with an App Group sandbox bridge (see below) from other apps' containers on the monitored phone: messages from Messages and other messaging apps, Safari/Chrome/Firefox history, installed apps with their container sizes, documents, recent calls, calendar events, notes, reminders, contacts, known Wi-Fi networks and alarms. Shown in the viewer's Data tab (Messages, Files, Browser, Apps, More) and in cards on the web dashboard.
 - **Device details** — model, iOS version, app version, storage usage, network type, thermal state and time zone.
 - **Freshness** — Live / Recent / Offline status, snapshot age and automatic refresh every 20 seconds on the viewer phone and web dashboard.
+- **Screen Time data probe** — checks whether iOS's private Screen Time stores (CoreDuet `knowledgeC.db`, the Screen Time / UsageTracking agent data and their daemon containers) can be read on the monitored phone with the sandbox bridge, without the Family Controls entitlement. It runs once after the first sync, can be re-run from the admin area, and reports what it reached in the admin screen, the viewer's Data tab and a card on the web dashboard.
 - **Perma-connect** — an option offered when a pairing code is entered in the viewer app or web dashboard. It keeps the pairing permanently linked, shows **Connect to phone** on the web dashboard and in the viewer app, and lets the monitored phone reconnect after it powers off or restarts (Always location plus significant-change monitoring relaunch the app, and a wake request from the backend makes it sync right away).
 
 ### An honest note about iPhone limits
@@ -29,12 +32,12 @@ iOS does not allow third-party apps to read Safari history or other apps' screen
 
 iOS 26.0–26.7.2 and 27.x can be read across app sandboxes with the **worse_query** technique published by forcequitOS and 0xjohnny ([github.com/forcequitOS/worse_query](https://github.com/forcequitOS/worse_query)). PhoneWatch's monitored phone swaps its own App Group's `Library/Caches` for a symlink to another app's container, asks `containermanagerd` for a sandbox extension on that path, and uses the extension to read the target. No jailbreak is needed.
 
-`PhoneWatch/Services/SandboxBridge.swift` ports the technique to Swift, `SandboxScanner.swift` walks the app containers (finding them with `fsgetpath()` inode enumeration), copies the Messages database out of its container and lists the documents in each app's `Documents` folder, and `MessagesDatabase.swift` reads recent messages with SQLite. Results travel in the normal snapshot, so the viewer's Data tab and the web dashboard show them with no backend change.
+`PhoneWatch/Services/SandboxBridge.swift` ports the technique to Swift, and `SandboxScanner.swift` walks the reachable containers (app containers, App Groups, InternalDaemon and PluginKitPlugin containers, plus System and SystemGroup containers on iOS 27), finding them with `fsgetpath()` inode enumeration. Inside each container it copies the Messages database out (with its WAL) for `MessagesDatabase.swift`, runs `SandboxSQLite` and the readers in `AppDataReaders.swift` against the browser history databases, WhatsApp/Telegram/Signal stores, and the Calls, Calendar, Contacts, Notes and Reminders databases, and reads the Wi-Fi and Clock preference files. It also lists each app's `Documents` folder and computes per-app container sizes. Results travel in the normal snapshot, so the viewer's Data tab and the web dashboard show them with no backend change.
 
 Requirements and limits:
 
 - The monitored phone must run iOS 26 or 27, and the build must carry the App Groups entitlement `group.com.phonewatch.monitor`. The IPA embeds it, but the signing tool has to provision an App Group (AltStore, SideStore and Feather do; a Sideloadly wildcard App ID does not). Without it the Data tab shows that the bridge is unavailable instead of failing silently.
-- Only app data containers are reachable. Keychain items, `/var/mobile/Library` and app bundles are out, and files protected by iOS Data Protection are unreadable while the phone is locked.
+- Which stores turn up depends on where iOS 26/27 keeps them. App containers and App Groups are scanned on both versions; System and SystemGroup containers are only reachable on iOS 27. Keychain items, `/var/mobile/Library` and app bundles are out of reach, and files protected by iOS Data Protection are unreadable while the phone is locked. Signal's database is encrypted (SQLCipher), so its messages only appear if the store happens to be readable.
 - The bridge replaces the App Group's `Library/Caches` for the moment it holds an extension, so all reads go through one serial queue and the folder is restored afterwards (and on the next launch if the app was killed mid-read).
 
 ## Installing the iPhone app
@@ -69,8 +72,13 @@ A pairing code is the only secret needed to view a phone. Treat it like a passwo
 | `POST` | `/v1/devices` | Register a monitored phone, returns `deviceId`, `deviceSecret`, `pairingCode` |
 | `PUT` | `/v1/devices/:id/snapshot` | Push a snapshot (Bearer device secret); acknowledges a pending connect request |
 | `PUT` | `/v1/devices/:id/photos` | Replace camera roll thumbnails for a device (Bearer device secret) |
-| `GET` | `/v1/view/:code` | Fetch device info, latest snapshot and perma-connect state for a pairing code |
+| `GET` | `/v1/devices/:id/blocks` | Read the paired phone's block list (Bearer device secret) |
+| `GET` | `/v1/view/:code` | Fetch device info, latest snapshot, perma-connect state and block list for a pairing code |
 | `GET` | `/v1/view/:code/photos` | Fetch camera roll thumbnails for a pairing code |
+| `POST` | `/v1/view/:code/command` | Queue a remote control command (`{ "kind": "wifi" | "bluetooth", "action": "on" | "off" }`) |
+| `POST` | `/v1/devices/:id/commands/ack` | Monitored phone acknowledges a command with `done`, `fallback` or `failed` (Bearer device secret) |
+| `POST` | `/v1/view/:code/blocks` | Block a domain (`{ "domain": "example.com" }`) |
+| `DELETE` | `/v1/view/:code/blocks?domain=example.com` | Unblock a domain |
 | `POST` | `/v1/view/:code/perma` | Turn perma-connect on or off (`{ "enabled": true }`) |
 | `POST` | `/v1/view/:code/connect` | Ask the monitored phone to check in now; its next snapshot acknowledges the request |
 | `DELETE` | `/v1/view/:code` | Stop monitoring: remove pairing, snapshot and photos |

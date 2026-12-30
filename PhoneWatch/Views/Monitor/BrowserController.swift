@@ -8,6 +8,13 @@ import WebKit
 import UIKit
 import Combine
 
+/// A main-frame navigation stopped because the dashboard blocks its domain.
+struct BlockedNavigation: Equatable {
+    let host: String
+    let matchedDomain: String
+    let url: URL
+}
+
 @MainActor
 final class BrowserController: NSObject, ObservableObject {
     @Published var addressText: String = ""
@@ -17,11 +24,13 @@ final class BrowserController: NSObject, ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var errorMessage: String?
+    @Published var blockedNavigation: BlockedNavigation?
 
     let webView: WKWebView
     var onVisit: ((URL, String?) -> Void)?
 
     private var lastAttemptedURL: URL?
+    private var blockedDomains: [String] = []
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -75,27 +84,35 @@ final class BrowserController: NSObject, ObservableObject {
         }
         guard let url = destination(for: trimmed) else { return }
         errorMessage = nil
+        blockedNavigation = nil
         lastAttemptedURL = url
         webView.load(URLRequest(url: url))
     }
 
     func navigate(to url: URL) {
         errorMessage = nil
+        blockedNavigation = nil
         lastAttemptedURL = url
         webView.load(URLRequest(url: url))
     }
 
     func goBack() {
+        blockedNavigation = nil
         guard webView.canGoBack else { return }
         webView.goBack()
     }
 
     func goForward() {
+        blockedNavigation = nil
         guard webView.canGoForward else { return }
         webView.goForward()
     }
 
     func reload() {
+        if blockedNavigation != nil {
+            retry()
+            return
+        }
         if webView.isLoading {
             webView.stopLoading()
             isLoading = false
@@ -111,6 +128,7 @@ final class BrowserController: NSObject, ObservableObject {
 
     func retry() {
         errorMessage = nil
+        blockedNavigation = nil
         if let failed = lastAttemptedURL {
             webView.load(URLRequest(url: failed))
         } else if let currentURL {
@@ -120,8 +138,26 @@ final class BrowserController: NSObject, ObservableObject {
         }
     }
 
+    /// Leaves a blocked-page placeholder and returns to the previous page or the start page.
+    func leaveBlockedPage() {
+        if webView.canGoBack {
+            goBack()
+        } else {
+            loadStartPage()
+        }
+    }
+
+    /// Keeps the browser in step with the block list synced from the dashboard.
+    func updateBlockedDomains(_ domains: [String]) {
+        blockedDomains = DomainBlocking.normalizeList(domains)
+        if let blocked = blockedNavigation, DomainBlocking.match(for: blocked.host, in: blockedDomains) == nil {
+            blockedNavigation = nil
+        }
+    }
+
     func loadStartPage() {
         errorMessage = nil
+        blockedNavigation = nil
         currentURL = nil
         addressText = ""
         pageTitle = "Browser"
@@ -256,6 +292,25 @@ extension BrowserController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() {
             if scheme == "http" || scheme == "https" {
+                let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+                if isMainFrame, let host = url.host,
+                   let matched = DomainBlocking.match(for: host, in: blockedDomains) {
+                    lastAttemptedURL = url
+                    errorMessage = nil
+                    isLoading = false
+                    blockedNavigation = BlockedNavigation(
+                        host: host.lowercased(),
+                        matchedDomain: matched,
+                        url: url
+                    )
+                    currentURL = url
+                    addressText = url.absoluteString
+                    pageTitle = PWFormatter.displayDomain(host)
+                    refreshNavigationState()
+                    decisionHandler(.cancel)
+                    return
+                }
+                blockedNavigation = nil
                 lastAttemptedURL = url
             } else if scheme != "about" && scheme != "data" && scheme != "blob" {
                 if scheme == "mailto" || scheme == "tel" {

@@ -167,6 +167,73 @@ enum SampleData {
             )
         ]
 
+        let sandboxBrowser: [SandboxBrowserVisit] = [
+            SandboxBrowserVisit(
+                id: "demo-browser-1",
+                browser: "Safari",
+                domain: "apple.com",
+                url: "https://www.apple.com/iphone/",
+                title: "iPhone - Apple",
+                visitedAt: now.addingTimeInterval(-22 * 60)
+            ),
+            SandboxBrowserVisit(
+                id: "demo-browser-2",
+                browser: "Safari",
+                domain: "wikipedia.org",
+                url: "https://en.wikipedia.org/wiki/Photosynthesis",
+                title: "Photosynthesis - Wikipedia",
+                visitedAt: now.addingTimeInterval(-95 * 60)
+            ),
+            SandboxBrowserVisit(
+                id: "demo-browser-3",
+                browser: "Chrome",
+                domain: "github.com",
+                url: "https://github.com/trending",
+                title: "Trending repositories on GitHub",
+                visitedAt: now.addingTimeInterval(-6 * 60 * 60)
+            ),
+            SandboxBrowserVisit(
+                id: "demo-browser-4",
+                browser: "Safari",
+                domain: "weather.com",
+                url: "https://weather.com/",
+                title: "Weather forecast",
+                visitedAt: now.addingTimeInterval(-26 * 60 * 60)
+            )
+        ]
+
+        let sandboxApps: [SandboxApp] = [
+            SandboxApp(id: "demo-app-1", name: "Photos", bundleID: "com.apple.mobileslideshow", sizeBytes: 1_480_000_000, fileCount: 214, modifiedAt: now.addingTimeInterval(-3600)),
+            SandboxApp(id: "demo-app-2", name: "Safari", bundleID: "com.apple.mobilesafari", sizeBytes: 42_000_000, fileCount: 96, modifiedAt: now.addingTimeInterval(-600)),
+            SandboxApp(id: "demo-app-3", name: "Messages", bundleID: "com.apple.MobileSMS", sizeBytes: 18_500_000, fileCount: 31, modifiedAt: now.addingTimeInterval(-120)),
+            SandboxApp(id: "demo-app-4", name: "WhatsApp", bundleID: "net.whatsapp.WhatsApp", sizeBytes: 9_800_000, fileCount: 52, modifiedAt: now.addingTimeInterval(-900)),
+            SandboxApp(id: "demo-app-5", name: "Notes", bundleID: "com.apple.mobilenotes", sizeBytes: 1_900_000, fileCount: 12, modifiedAt: now.addingTimeInterval(-7200))
+        ]
+
+        let sandboxExtras = SandboxExtras(
+            calls: [
+                SandboxCall(id: "demo-call-1", number: "+1 (415) 555-0177", durationSeconds: 252, date: now.addingTimeInterval(-55 * 60), outgoing: false, missed: false),
+                SandboxCall(id: "demo-call-2", number: "+1 (415) 555-0134", durationSeconds: 0, date: now.addingTimeInterval(-3 * 60 * 60), outgoing: false, missed: true),
+                SandboxCall(id: "demo-call-3", number: "+1 (415) 555-0199", durationSeconds: 71, date: now.addingTimeInterval(-21 * 60 * 60), outgoing: true, missed: false)
+            ],
+            events: [
+                SandboxCalendarEvent(id: "demo-event-1", title: "Dentist appointment", start: now.addingTimeInterval(20 * 60 * 60), end: now.addingTimeInterval(21 * 60 * 60), allDay: false, location: "Market Street Dental"),
+                SandboxCalendarEvent(id: "demo-event-2", title: "Soccer practice", start: now.addingTimeInterval(2 * 24 * 60 * 60), end: now.addingTimeInterval(2 * 24 * 60 * 60 + 5400), allDay: false, location: "Oakridge Park")
+            ],
+            notes: [
+                SandboxNote(id: "demo-note-1", title: "Weekend plans", modifiedAt: now.addingTimeInterval(-2 * 60 * 60)),
+                SandboxNote(id: "demo-note-2", title: "Grocery list", modifiedAt: now.addingTimeInterval(-20 * 60 * 60))
+            ],
+            reminders: [
+                SandboxReminder(id: "demo-reminder-1", title: "Return library books", dueDate: now.addingTimeInterval(2 * 24 * 60 * 60)),
+                SandboxReminder(id: "demo-reminder-2", title: "Call the dentist", dueDate: nil)
+            ],
+            contacts: ["Maya Chen", "Mom", "Oakridge School", "Dr. Patel", "Alex Rivera"],
+            contactCount: 5,
+            wifiNetworks: ["Home Wi-Fi", "Oakridge-Guest", "Coffee House"],
+            alarms: ["7:00 AM · Wake up", "6:30 AM"]
+        )
+
         let sandbox = SandboxData(
             status: "ok",
             message: nil,
@@ -174,7 +241,10 @@ enum SampleData {
             containersTotal: 118,
             containersReached: 112,
             messages: sandboxMessages,
-            files: sandboxFiles
+            files: sandboxFiles,
+            browser: sandboxBrowser,
+            apps: sandboxApps,
+            extras: sandboxExtras
         )
 
         let snapshot = Snapshot(

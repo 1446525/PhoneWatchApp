@@ -236,42 +236,52 @@ enum PathLeak {
     }
 
     static func childPaths(of directory: String) -> [String] {
-        guard let fsGetPathPtr = resolve("fsgetpath"), let statFSPtr = resolve("statfs") else { return [] }
+        childPaths(of: [directory])[directory] ?? []
+    }
+
+    /// Finds direct children of several directories in a single inode pass.
+    static func childPaths(of directories: [String]) -> [String: [String]] {
+        guard let fsGetPathPtr = resolve("fsgetpath"), let statFSPtr = resolve("statfs") else { return [:] }
         let fsGetPath = unsafeBitCast(fsGetPathPtr, to: FSGetPathFn.self)
         let statFS = unsafeBitCast(statFSPtr, to: StatFSFn.self)
 
-        var dir = directory
-        while dir.count > 1 && dir.hasSuffix("/") {
-            dir.removeLast()
+        var dirs: [String] = []
+        for raw in directories {
+            var dir = raw
+            while dir.count > 1 && dir.hasSuffix("/") {
+                dir.removeLast()
+            }
+            if !dir.isEmpty && !dirs.contains(dir) { dirs.append(dir) }
         }
+        guard !dirs.isEmpty else { return [:] }
 
-        // The App containers all live on the data volume, the same one as this app's own sandbox.
-        // statfs() on the parent may be denied by the sandbox, so fall back to our own container.
+        // Containers all live on the data volume, the same one as this app's own sandbox.
+        // statfs() on a parent may be denied by the sandbox, so prefer our own container.
         var info = statfs()
-        var rc = dir.withCString { path in
+        var rc = NSHomeDirectory().withCString { path in
             withUnsafeMutablePointer(to: &info) { statFS(path, UnsafeMutableRawPointer($0)) }
         }
-        if rc != 0 {
-            rc = NSHomeDirectory().withCString { path in
+        if rc != 0, let first = dirs.first {
+            rc = first.withCString { path in
                 withUnsafeMutablePointer(to: &info) { statFS(path, UnsafeMutableRawPointer($0)) }
             }
         }
-        guard rc == 0 else { return [] }
+        guard rc == 0 else { return [:] }
 
-        var fsid = info.f_fsid
-        let variants: [String] = {
-            if dir.hasPrefix("/private") {
-                return [dir, String(dir.dropFirst("/private".count))]
-            }
-            return [dir, "/private" + dir]
-        }()
+        var prefixPairs: [(dir: String, prefix: String)] = []
+        for dir in dirs {
+            let variants: [String] = dir.hasPrefix("/private")
+                ? [dir, String(dir.dropFirst("/private".count))]
+                : [dir, "/private" + dir]
+            for prefix in variants { prefixPairs.append((dir, prefix)) }
+        }
 
         var maxInode = baselineInode()
         maxInode = min(max(maxInode, 200_000), 4_000_000)
 
+        var fsid = info.f_fsid
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
-        var results: [String] = []
-        results.reserveCapacity(300)
+        var results: [String: [String]] = [:]
 
         withUnsafeMutablePointer(to: &fsid) { fsidPtr in
             let rawFSID = UnsafeMutableRawPointer(fsidPtr)
@@ -279,15 +289,14 @@ enum PathLeak {
                 let length = fsGetPath(&buffer, buffer.count, rawFSID, inode)
                 guard length > 0 else { continue }
                 let path = String(cString: buffer)
-                for prefix in variants where path.hasPrefix(prefix + "/") {
-                    let rest = path.dropFirst(prefix.count + 1)
-                    if !rest.isEmpty && !rest.contains("/") {
-                        let normalized = dir + "/" + rest
-                        if !results.contains(normalized) {
-                            results.append(normalized)
-                        }
-                        break
+                for pair in prefixPairs where path.hasPrefix(pair.prefix + "/") {
+                    let rest = path.dropFirst(pair.prefix.count + 1)
+                    if rest.isEmpty || rest.contains("/") { continue }
+                    let normalized = pair.dir + "/" + rest
+                    if !(results[pair.dir]?.contains(normalized) ?? false) {
+                        results[pair.dir, default: []].append(normalized)
                     }
+                    break
                 }
             }
         }

@@ -24,9 +24,11 @@ struct SafeBrowserView: View {
 
                 ZStack {
                     WebViewContainer(webView: browser.webView)
-                        .opacity(browser.errorMessage == nil ? 1 : 0.12)
+                        .opacity(browser.errorMessage == nil && browser.blockedNavigation == nil ? 1 : 0.12)
 
-                    if let message = browser.errorMessage {
+                    if let blocked = browser.blockedNavigation {
+                        blockedOverlay(blocked)
+                    } else if let message = browser.errorMessage {
                         errorOverlay(message)
                     }
                 }
@@ -68,9 +70,13 @@ struct SafeBrowserView: View {
             }
         }
         .onAppear {
+            browser.updateBlockedDomains(monitor.blockedDomains)
             browser.onVisit = { url, title in
                 monitor.recordVisit(url: url, title: title)
             }
+        }
+        .onChange(of: monitor.blockedDomains) { _, domains in
+            browser.updateBlockedDomains(domains)
         }
     }
 
@@ -170,6 +176,49 @@ struct SafeBrowserView: View {
                 .fill(Color.pwStroke)
                 .frame(height: 1)
         }
+    }
+
+    private func blockedOverlay(_ blocked: BlockedNavigation) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(Color.pwAmber)
+                .frame(width: 54, height: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(Color.pwAmber.opacity(0.12))
+                )
+            Text("Website blocked")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(Color.pwText)
+            Text(blocked.host)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.pwText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.pwCardRaised)
+                )
+            Text(blocked.matchedDomain == blocked.host
+                 ? "This domain is on the block list from your paired dashboard."
+                 : "This site matches \(blocked.matchedDomain), which is on the block list from your paired dashboard.")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.pwSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Back to browsing") {
+                browser.leaveBlockedPage()
+            }
+            .buttonStyle(PWPrimaryButtonStyle())
+            .frame(maxWidth: 200)
+            .padding(.top, 4)
+        }
+        .pwCard(padding: 24, radius: 24)
+        .padding(.horizontal, 28)
+        .padding(.top, 40)
     }
 
     private func errorOverlay(_ message: String) -> some View {

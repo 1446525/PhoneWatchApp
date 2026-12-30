@@ -76,7 +76,7 @@ struct MonitorHomeView: View {
             await monitor.syncNow()
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(nanoseconds: 45_000_000_000)
+                    try await Task.sleep(nanoseconds: 10_000_000_000)
                 } catch {
                     break
                 }
@@ -264,6 +264,7 @@ private struct MonitorAdminView: View {
                         syncCard
                         quickStats
                         screenTimeCard
+                        screenTimeProbeCard
                         cameraRollCard
                         locationCard
                         bluetoothCard
@@ -574,6 +575,136 @@ private struct MonitorAdminView: View {
         case .denied:
             return "Screen Time access is off. Allow PhoneWatch to use Screen Time to start monitoring."
         }
+    }
+
+    // MARK: Screen Time probe
+
+    private var screenTimeProbeCard: some View {
+        let probe = monitor.screenTimeProbe
+        let foundUsage = probe?.databases.contains { ($0.usageRows ?? 0) > 0 } ?? false
+        return VStack(alignment: .leading, spacing: 14) {
+            permissionHeader(
+                icon: "waveform.path.ecg.rectangle",
+                title: "Screen Time data probe",
+                text: screenTimeProbeStatusText(probe),
+                tint: foundUsage ? .pwMint : .pwBlue,
+                trailing: monitor.screenTimeProbeInProgress ? "Probing" : (foundUsage ? "Found" : (probe?.status == "ok" ? "Checked" : nil))
+            )
+
+            if let probe, probe.status == "ok" {
+                if !probe.databases.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(probe.databases.prefix(4)) { database in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text(database.relativePath)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(Color.pwText)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    Text(probeDatabaseDetail(database))
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle((database.usageRows ?? 0) > 0 ? Color.pwMint : Color.pwSecondary)
+                                        .monospacedDigit()
+                                }
+                                Text(probeDatabaseSubtitle(database))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.pwSecondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.pwCardRaised)
+                            )
+                        }
+                    }
+                }
+                if !probe.notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(probe.notes, id: \.self) { note in
+                            Text(note)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.pwTertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if let failures = screenTimeProbeFailures(probe) {
+                    inlineError(failures)
+                }
+            }
+
+            Button {
+                Task { await monitor.runScreenTimeProbe() }
+            } label: {
+                if monitor.screenTimeProbeInProgress {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(Color.pwText)
+                        Text("Probing iOS stores…")
+                    }
+                } else {
+                    Label(probe == nil ? "Run probe" : "Run probe again", systemImage: "waveform.path.ecg")
+                }
+            }
+            .buttonStyle(PWSecondaryButtonStyle())
+            .disabled(monitor.screenTimeProbeInProgress)
+        }
+        .pwCard(padding: 18, radius: 22)
+    }
+
+    private func screenTimeProbeStatusText(_ probe: ScreenTimeProbeData?) -> String {
+        if monitor.screenTimeProbeInProgress {
+            return "Looking inside iOS's private Screen Time stores through the sandbox bridge…"
+        }
+        guard let probe else {
+            return "Checks whether PhoneWatch can read iOS's private Screen Time stores without the Family Controls entitlement. Runs once after the first sync."
+        }
+        let when = probe.probedAt.map { PWFormatter.relative($0) } ?? "just now"
+        if probe.status == "ok" {
+            return "\(probe.message ?? "Probe finished.") Checked \(when). \(probe.containersReached) of \(probe.containersScanned) containers reached, \(probe.targets.filter(\.accessible).count) of \(probe.targets.count) paths readable."
+        }
+        return probe.message ?? "The sandbox bridge isn't available on this phone right now."
+    }
+
+    private func probeDatabaseDetail(_ database: ScreenTimeProbeDatabase) -> String {
+        if let usageRows = database.usageRows, usageRows > 0 {
+            return "\(usageRows) usage rows"
+        }
+        return database.tableCount == 1 ? "1 table" : "\(database.tableCount) tables"
+    }
+
+    private func probeDatabaseSubtitle(_ database: ScreenTimeProbeDatabase) -> String {
+        var parts: [String] = []
+        if let identifier = database.identifier?.pwNilIfEmpty {
+            parts.append(identifier)
+        }
+        if let apps = database.apps, !apps.isEmpty {
+            parts.append("Apps seen: \(apps.prefix(4).joined(separator: ", "))")
+        } else if let note = database.note?.pwNilIfEmpty {
+            parts.append(note)
+        } else {
+            let counted = database.tables.compactMap { table -> String? in
+                guard let rows = table.rows else { return nil }
+                return "\(table.name) \(rows)"
+            }
+            if !counted.isEmpty {
+                parts.append(counted.prefix(3).joined(separator: " · "))
+            }
+        }
+        return parts.isEmpty ? "No notable tables" : parts.joined(separator: " · ")
+    }
+
+    private func screenTimeProbeFailures(_ probe: ScreenTimeProbeData) -> String? {
+        let failed = probe.targets.filter { !$0.accessible && $0.error != nil }
+        guard !failed.isEmpty else { return nil }
+        let lines = failed.prefix(2).map { target in
+            "\(target.label): \(target.error ?? "Not reachable")"
+        }
+        return (lines + (failed.count > 2 ? ["+\(failed.count - 2) more paths not readable"] : []))
+            .joined(separator: "\n")
     }
 
     // MARK: Camera roll
@@ -1018,7 +1149,8 @@ private struct MonitorAdminView: View {
             if let data, data.status == "ok" {
                 HStack(spacing: 8) {
                     PWInfoChip(text: "\(data.messages.count) messages", tint: .pwMint)
-                    PWInfoChip(text: "\(data.files.count) files", tint: .pwAmber)
+                    PWInfoChip(text: "\(data.browser?.count ?? 0) visits", tint: .pwBlue)
+                    PWInfoChip(text: "\(data.apps?.count ?? 0) apps", tint: .pwAmber)
                     Spacer(minLength: 0)
                 }
             }
@@ -1028,13 +1160,15 @@ private struct MonitorAdminView: View {
 
     private func sandboxStatusText(_ data: SandboxData?) -> String {
         guard let data else {
-            return "Looking inside other apps' containers at the next sync. Messages and documents found there are shared with your dashboard."
+            return "Looking inside other apps' containers at the next sync. Messages, browser history, apps and documents found there are shared with your dashboard."
         }
         if data.status == "ok" {
-            if data.messages.isEmpty && data.files.isEmpty {
-                return "Reached \(data.containersReached) of \(data.containersTotal) app containers, but found no messages or documents yet."
+            let visits = data.browser?.count ?? 0
+            let apps = data.apps?.count ?? 0
+            if data.messages.isEmpty && data.files.isEmpty && visits == 0 && apps == 0 {
+                return "Reached \(data.containersReached) of \(data.containersTotal) containers, but found no messages, history, apps or documents yet."
             }
-            return "Found \(data.messages.count) messages and \(data.files.count) files in \(data.containersReached) of \(data.containersTotal) app containers. They arrive on your dashboard at the next sync."
+            return "Found \(data.messages.count) messages, \(visits) browser visits, \(apps) apps and \(data.files.count) files in \(data.containersReached) of \(data.containersTotal) containers. They arrive on your dashboard at the next sync."
         }
         return data.message?.pwNilIfEmpty ?? "The sandbox bridge isn't available on this phone right now."
     }

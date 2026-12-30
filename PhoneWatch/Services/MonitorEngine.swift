@@ -57,6 +57,10 @@ final class MonitorEngine: NSObject, ObservableObject {
     @Published private(set) var wasStoppedRemotely = false
     @Published private(set) var permaConnect = false
     @Published private(set) var sandboxData: SandboxData?
+    @Published private(set) var blockedDomains: [String] = []
+    @Published private(set) var systemFilterActive = false
+    @Published private(set) var screenTimeProbe: ScreenTimeProbeData?
+    @Published private(set) var screenTimeProbeInProgress = false
     @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var lastSnapshot: Snapshot?
     @Published private(set) var isRegistering = false
@@ -74,6 +78,7 @@ final class MonitorEngine: NSObject, ObservableObject {
     private let networkQueue = DispatchQueue(label: "app.phonewatch.network")
     private var networkMonitorStarted = false
     private let monitorFileName = "monitor.json"
+    private let pendingCommandAcksFileName = "command-acks.json"
 
     private var geocodeTask: Task<Void, Never>?
     private var lastGeocodeAttemptAt: Date?
@@ -95,6 +100,11 @@ final class MonitorEngine: NSObject, ObservableObject {
     private var sandboxScanInProgress = false
     private var syncBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 
+    private static let relaunchRegionPrefix = "phonewatch.wake."
+    private static let relaunchRegionRadii: [CLLocationDistance] = [150, 400, 1000, 3000]
+    private var relaunchRegionCenter: CLLocation?
+    private var lastRelaunchRegionAt: Date?
+
     // MARK: - Init
 
     override init() {
@@ -109,7 +119,9 @@ final class MonitorEngine: NSObject, ObservableObject {
             heartbeats = loaded.heartbeats
             location = loaded.location
             sandboxData = loaded.sandbox
+            screenTimeProbe = loaded.screenTimeProbe
             permaConnect = loaded.permaConnect ?? false
+            blockedDomains = DomainBlocking.normalizeList(loaded.blockedDomains ?? [])
         } else {
             deviceLabel = defaultDeviceLabel
         }
@@ -123,11 +135,15 @@ final class MonitorEngine: NSObject, ObservableObject {
         screenTimeAccess = currentScreenTimeAccess()
         photoAccess = currentPhotoAccess()
         if registration != nil {
+            applyCurrentBlockListToSystemFilter()
             startLocationUpdatesIfPermitted()
             BackgroundRefresh.shared.schedule()
             if permaConnect {
                 Task { await self.syncNow() }
             }
+        } else {
+            DomainBlocker.shared.clear()
+            systemFilterActive = false
         }
     }
 
@@ -146,10 +162,43 @@ final class MonitorEngine: NSObject, ObservableObject {
         }
     }
 
+    /// Applies the locally stored block list through Screen Time when permission allows it.
+    private func applyCurrentBlockListToSystemFilter() {
+        let access = currentScreenTimeAccess()
+        screenTimeAccess = access
+        if access == .approved {
+            systemFilterActive = DomainBlocker.shared.apply(blockedDomains)
+        } else {
+            systemFilterActive = false
+        }
+    }
+
+    /// Takes the dashboard's block list and applies it on this phone.
+    private func applyServerBlockedDomains(_ rawDomains: [String]) {
+        let domains = DomainBlocking.normalizeList(rawDomains)
+        let access = currentScreenTimeAccess()
+        let wasActive = systemFilterActive
+        let changed = domains != blockedDomains || access != screenTimeAccess
+
+        blockedDomains = domains
+        screenTimeAccess = access
+        if access == .approved {
+            systemFilterActive = DomainBlocker.shared.apply(domains)
+        } else {
+            systemFilterActive = false
+        }
+        if changed || wasActive != systemFilterActive {
+            save()
+        }
+    }
+
     /// Asks iOS for Screen Time (Family Controls) access for this individual device.
     func requestScreenTimeAccess() async {
         let current = currentScreenTimeAccess()
         screenTimeAccess = current
+        if current == .approved {
+            applyCurrentBlockListToSystemFilter()
+        }
         guard current != .approved, !screenTimeRequestInProgress else { return }
 
         screenTimeRequestInProgress = true
@@ -164,6 +213,10 @@ final class MonitorEngine: NSObject, ObservableObject {
             if screenTimeAccess != .approved {
                 screenTimeAccessError = "Screen Time access wasn't granted. Tap Allow Screen Time to try again, or check PhoneWatch in Settings."
             }
+        }
+        applyCurrentBlockListToSystemFilter()
+        if registration != nil {
+            save()
         }
     }
 
@@ -278,13 +331,19 @@ final class MonitorEngine: NSObject, ObservableObject {
         geocodeTask?.cancel()
         locationManager.stopUpdatingLocation()
         locationManager.stopMonitoringSignificantLocationChanges()
+        locationManager.stopMonitoringVisits()
+        stopRelaunchRegions()
         stopBluetoothScan()
+        DomainBlocker.shared.clear()
+        blockedDomains = []
+        systemFilterActive = false
         registration = nil
         browsing = []
         sessions = []
         heartbeats = []
         location = nil
         sandboxData = nil
+        screenTimeProbe = nil
         permaConnect = false
         lastSnapshot = nil
         lastSyncedAt = nil
@@ -298,6 +357,7 @@ final class MonitorEngine: NSObject, ObservableObject {
         lastPhotoCheckAt = .distantPast
         lastUploadedPhotoSignature = nil
         photoAccessError = nil
+        LocalFiles.shared.remove(pendingCommandAcksFileName)
         save()
     }
 
@@ -318,7 +378,9 @@ final class MonitorEngine: NSObject, ObservableObject {
             heartbeats: heartbeats,
             location: location,
             sandbox: sandboxData,
-            permaConnect: permaConnect
+            permaConnect: permaConnect,
+            screenTimeProbe: screenTimeProbe,
+            blockedDomains: blockedDomains
         )
         LocalFiles.shared.write(stored, to: monitorFileName)
     }
@@ -398,7 +460,13 @@ final class MonitorEngine: NSObject, ObservableObject {
             heartbeats: Array(heartbeats.suffix(48)),
             bluetooth: bluetoothInfo,
             motion: motionInfo,
-            sandbox: sandboxData
+            sandbox: sandboxData,
+            blocking: DomainBlockingStatus(
+                screenTimeAccess: screenTimeAccess.rawValue,
+                systemFilterActive: systemFilterActive,
+                appliedDomains: blockedDomains
+            ),
+            screenTimeProbe: screenTimeProbe
         )
     }
 
@@ -418,6 +486,13 @@ final class MonitorEngine: NSObject, ObservableObject {
         refreshWiFiSSID()
         refreshMotionData()
         await refreshSandboxData()
+        await flushPendingCommandAcks()
+        if let domains = try? await APIClient.shared.fetchBlockedDomains(
+            deviceId: registration.deviceId,
+            secret: registration.deviceSecret
+        ) {
+            applyServerBlockedDomains(domains)
+        }
         let snapshot = makeSnapshot()
         do {
             let result = try await APIClient.shared.pushSnapshot(
@@ -431,11 +506,19 @@ final class MonitorEngine: NSObject, ObservableObject {
             if result.woke {
                 locationManager.requestLocation()
             }
-            lastSnapshot = snapshot
+            if let domains = result.blockedDomains {
+                applyServerBlockedDomains(domains)
+            }
+            lastSnapshot = makeSnapshot()
             lastSyncedAt = Date()
             syncError = nil
             save()
             await syncPhotosIfNeeded()
+            startScreenTimeProbeIfNeeded()
+            let commands = result.commands
+            if !commands.isEmpty {
+                Task { await self.executeRemoteCommands(commands) }
+            }
         } catch APIError.deviceStopped {
             handleDeviceStopped()
         } catch {
@@ -449,6 +532,77 @@ final class MonitorEngine: NSObject, ObservableObject {
         recordHeartbeatIfNeeded()
         await syncNow()
         BackgroundRefresh.shared.schedule()
+    }
+
+    // MARK: - Remote controls (Wi-Fi / Bluetooth)
+
+    private func executeRemoteCommands(_ commands: [DeviceCommand]) async {
+        guard registration != nil else { return }
+        for command in commands {
+            guard registration != nil else { break }
+            let outcome = await RemoteControlManager.shared.execute(command)
+            await sendCommandAck(commandId: command.id, status: outcome.status, result: outcome.result)
+        }
+        // Give the radio and network path a moment to settle, then report the new state.
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard registration != nil else { return }
+        refreshForegroundSensors()
+        await syncNow()
+    }
+
+    private func sendCommandAck(commandId: String, status: String, result: String) async {
+        guard let registration else { return }
+        do {
+            try await APIClient.shared.acknowledgeCommand(
+                deviceId: registration.deviceId,
+                secret: registration.deviceSecret,
+                commandId: commandId,
+                status: status,
+                result: result
+            )
+        } catch {
+            var acks = loadPendingCommandAcks()
+            if !acks.contains(where: { $0.id == commandId }) {
+                acks.append(PendingCommandAck(id: commandId, status: status, result: result))
+                savePendingCommandAcks(acks)
+            }
+        }
+    }
+
+    private func flushPendingCommandAcks() async {
+        guard let registration else { return }
+        let acks = loadPendingCommandAcks()
+        guard !acks.isEmpty else { return }
+        var remaining: [PendingCommandAck] = []
+        for ack in acks {
+            do {
+                try await APIClient.shared.acknowledgeCommand(
+                    deviceId: registration.deviceId,
+                    secret: registration.deviceSecret,
+                    commandId: ack.id,
+                    status: ack.status,
+                    result: ack.result
+                )
+            } catch APIError.deviceStopped {
+                remaining.append(ack)
+                break
+            } catch {
+                remaining.append(ack)
+            }
+        }
+        savePendingCommandAcks(remaining)
+    }
+
+    private func loadPendingCommandAcks() -> [PendingCommandAck] {
+        LocalFiles.shared.read([PendingCommandAck].self, from: pendingCommandAcksFileName) ?? []
+    }
+
+    private func savePendingCommandAcks(_ acks: [PendingCommandAck]) {
+        if acks.isEmpty {
+            LocalFiles.shared.remove(pendingCommandAcksFileName)
+        } else {
+            LocalFiles.shared.write(acks, to: pendingCommandAcksFileName)
+        }
     }
 
     /// Keeps the app alive long enough for a sync started in the background (a significant-change
@@ -473,15 +627,35 @@ final class MonitorEngine: NSObject, ObservableObject {
     func refreshSandboxData(force: Bool = false) async {
         guard registration != nil, !sandboxScanInProgress else { return }
         if !force, let data = sandboxData, let scannedAt = data.scannedAt,
-           Date().timeIntervalSince(scannedAt) < 120 {
+           Date().timeIntervalSince(scannedAt) < 180 {
             return
         }
         sandboxScanInProgress = true
         defer { sandboxScanInProgress = false }
-        let data = await SandboxScanner.shared.collect(minimumInterval: force ? 0 : 90)
+        let data = await SandboxScanner.shared.collect(minimumInterval: force ? 0 : 150)
         guard registration != nil else { return }
         sandboxData = data
         save()
+    }
+
+    // MARK: - Screen Time store probe
+
+    /// Runs the Screen Time probe once after the first sync, without holding up the sync.
+    private func startScreenTimeProbeIfNeeded() {
+        guard registration != nil, screenTimeProbe == nil, !screenTimeProbeInProgress else { return }
+        Task { await self.runScreenTimeProbe() }
+    }
+
+    /// Probes iOS's private Screen Time stores through the sandbox bridge and syncs the result.
+    func runScreenTimeProbe() async {
+        guard registration != nil, !screenTimeProbeInProgress else { return }
+        screenTimeProbeInProgress = true
+        let result = await ScreenTimeProbe.shared.run()
+        screenTimeProbeInProgress = false
+        guard registration != nil else { return }
+        screenTimeProbe = result
+        save()
+        await syncNow()
     }
 
     // MARK: - Screen time
@@ -619,8 +793,81 @@ final class MonitorEngine: NSObject, ObservableObject {
         guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
         locationManager.allowsBackgroundLocationUpdates = true
         locationManager.startUpdatingLocation()
-        // Significant-change monitoring lets iOS relaunch PhoneWatch after a restart so it can reconnect.
+        // These three Core Location services are the ones iOS uses to relaunch a force-closed app
+        // in the background: significant changes, visits, and region monitoring around the phone.
         locationManager.startMonitoringSignificantLocationChanges()
+        if status == .authorizedAlways {
+            locationManager.startMonitoringVisits()
+            recoverOrArmRelaunchRegions()
+        } else {
+            locationManager.stopMonitoringVisits()
+            stopRelaunchRegions()
+        }
+    }
+
+    // MARK: - Relaunch after the app is closed
+
+    /// Region monitoring survives PhoneWatch being force closed. If regions are already registered
+    /// with the system, reuse their center; otherwise arm them around the last known location.
+    private func recoverOrArmRelaunchRegions() {
+        let existing = locationManager.monitoredRegions
+            .compactMap { $0 as? CLCircularRegion }
+            .first { $0.identifier.hasPrefix(Self.relaunchRegionPrefix) }
+        if let existing {
+            relaunchRegionCenter = CLLocation(latitude: existing.center.latitude, longitude: existing.center.longitude)
+            return
+        }
+        if let location {
+            armRelaunchRegionsIfNeeded(
+                around: CLLocationCoordinate2D(latitude: location.latitude, longitude: location.longitude)
+            )
+        }
+    }
+
+    /// Keeps concentric wake regions centered on the phone. Leaving or entering one makes iOS
+    /// relaunch the app in the background while it is closed.
+    private func armRelaunchRegionsIfNeeded(around coordinate: CLLocationCoordinate2D) {
+        guard registration != nil, locationManager.authorizationStatus == .authorizedAlways else { return }
+        let current = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let now = Date()
+        if let lastCenter = relaunchRegionCenter, let lastArmed = lastRelaunchRegionAt {
+            let moved = current.distance(from: lastCenter)
+            let elapsed = now.timeIntervalSince(lastArmed)
+            if elapsed < 30 || (moved < 250 && elapsed < 30 * 60) { return }
+        }
+        stopRelaunchRegions()
+        if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
+            for (index, radius) in Self.relaunchRegionRadii.enumerated() {
+                let region = CLCircularRegion(
+                    center: coordinate,
+                    radius: radius,
+                    identifier: "\(Self.relaunchRegionPrefix)\(index)"
+                )
+                region.notifyOnEntry = true
+                region.notifyOnExit = true
+                locationManager.startMonitoring(for: region)
+            }
+        }
+        relaunchRegionCenter = current
+        lastRelaunchRegionAt = now
+    }
+
+    private func stopRelaunchRegions() {
+        for region in locationManager.monitoredRegions where region.identifier.hasPrefix(Self.relaunchRegionPrefix) {
+            locationManager.stopMonitoring(for: region)
+        }
+        relaunchRegionCenter = nil
+        lastRelaunchRegionAt = nil
+    }
+
+    /// Called when iOS wakes PhoneWatch for a region crossing, visit, or significant change.
+    private func handleRelaunchWake() {
+        locationManager.requestLocation()
+        let now = Date()
+        if now.timeIntervalSince(lastLocationSyncAt) > 15 {
+            lastLocationSyncAt = now
+            Task { await self.syncNow() }
+        }
     }
 
     private func handleLocationUpdate(_ newLocation: CLLocation) {
@@ -645,6 +892,7 @@ final class MonitorEngine: NSObject, ObservableObject {
         )
         location = updated
         save()
+        armRelaunchRegionsIfNeeded(around: newLocation.coordinate)
 
         if updated.placeName == nil || movedFar {
             geocodeIfNeeded(updated, force: movedFar)
@@ -1096,9 +1344,23 @@ extension MonitorEngine: CLLocationManagerDelegate {
         case .denied, .restricted:
             manager.stopUpdatingLocation()
             manager.stopMonitoringSignificantLocationChanges()
+            manager.stopMonitoringVisits()
+            stopRelaunchRegions()
         default:
             break
         }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        handleRelaunchWake()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        handleRelaunchWake()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        handleRelaunchWake()
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -1155,4 +1417,10 @@ extension MonitorEngine: CBCentralManagerDelegate {
             isConnectable: connectable
         )
     }
+}
+
+private struct PendingCommandAck: Codable {
+    let id: String
+    let status: String
+    let result: String
 }

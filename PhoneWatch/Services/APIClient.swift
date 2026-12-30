@@ -45,17 +45,25 @@ private struct PhotoUploadRequest: Encodable {
 struct PushSnapshotResult {
     let connection: ConnectionState?
     let woke: Bool
+    let blockedDomains: [String]?
+    let commands: [DeviceCommand]
 }
 
 private struct PushSnapshotResponse: Decodable {
     let ok: Bool?
     let woke: Bool?
     let connection: ConnectionState?
+    let blockedDomains: [String]?
+    let commands: [DeviceCommand]?
 }
 
 private struct ConnectionResponse: Decodable {
     let ok: Bool?
     let connection: ConnectionState?
+}
+
+private struct BlockedDomainsResponse: Decodable {
+    let blockedDomains: [String]?
 }
 
 struct APIClient {
@@ -119,7 +127,49 @@ struct APIClient {
         request.httpBody = try APIJSON.encoder().encode(snapshot)
         let data = try await send(request, treatNotFoundAsStopped: true)
         let decoded = try? APIJSON.decoder().decode(PushSnapshotResponse.self, from: data)
-        return PushSnapshotResult(connection: decoded?.connection, woke: decoded?.woke ?? false)
+        return PushSnapshotResult(
+            connection: decoded?.connection,
+            woke: decoded?.woke ?? false,
+            blockedDomains: decoded?.blockedDomains,
+            commands: decoded?.commands ?? []
+        )
+    }
+
+    func acknowledgeCommand(deviceId: String, secret: String, commandId: String, status: String, result: String) async throws {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/commands/ack"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "id": commandId,
+            "status": status,
+            "result": String(result.prefix(200))
+        ])
+        _ = try await send(request)
+    }
+
+    func queueRemoteCommand(code rawCode: String, kind: String, action: String) async throws -> DeviceCommand? {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/command"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["kind": kind, "action": action])
+        let data = try await send(request)
+        struct CommandResponse: Decodable { let ok: Bool?; let command: DeviceCommand? }
+        return (try? APIJSON.decoder().decode(CommandResponse.self, from: data))?.command
+    }
+
+    func fetchBlockedDomains(deviceId: String, secret: String) async throws -> [String] {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/blocks"))
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        let data = try await send(request, treatNotFoundAsStopped: true)
+        let decoded = try? APIJSON.decoder().decode(BlockedDomainsResponse.self, from: data)
+        return DomainBlocking.normalizeList(decoded?.blockedDomains ?? [])
     }
 
     func setPermaConnect(code rawCode: String, enabled: Bool) async throws -> ConnectionState? {

@@ -66,6 +66,18 @@ struct ConnectionState: Codable, Equatable {
     var wakePending: Bool?
 }
 
+/// A remote control action queued from the dashboard and delivered to the monitored phone.
+struct DeviceCommand: Codable, Equatable, Identifiable {
+    let id: String
+    let kind: String
+    let action: String
+    var status: String?
+    var createdAt: Date?
+    var deliveredAt: Date?
+    var completedAt: Date?
+    var result: String?
+}
+
 // MARK: - Snapshot
 
 struct Snapshot: Codable, Equatable {
@@ -81,6 +93,17 @@ struct Snapshot: Codable, Equatable {
     var bluetooth: BluetoothInfo? = nil
     var motion: MotionInfo? = nil
     var sandbox: SandboxData? = nil
+    var blocking: DomainBlockingStatus? = nil
+    var screenTimeProbe: ScreenTimeProbeData? = nil
+}
+
+/// The paired phone's report about the dashboard's domain block list.
+struct DomainBlockingStatus: Codable, Equatable {
+    /// "approved", "denied" or "notDetermined".
+    var screenTimeAccess: String
+    /// True when iOS Screen Time web filtering is active with `appliedDomains`.
+    var systemFilterActive: Bool
+    var appliedDomains: [String]
 }
 
 struct DeviceMetrics: Codable, Equatable {
@@ -219,6 +242,9 @@ struct SandboxData: Codable, Equatable {
     var containersReached: Int
     var messages: [SandboxMessage]
     var files: [SandboxFile]
+    var browser: [SandboxBrowserVisit]? = nil
+    var apps: [SandboxApp]? = nil
+    var extras: SandboxExtras? = nil
 }
 
 struct SandboxMessage: Codable, Equatable, Identifiable {
@@ -230,6 +256,8 @@ struct SandboxMessage: Codable, Equatable, Identifiable {
     var service: String
     var isFromMe: Bool
     var sentAt: Date
+    /// "Messages", "WhatsApp", "Telegram" or "Signal".
+    var source: String? = nil
 }
 
 struct SandboxFile: Codable, Equatable, Identifiable {
@@ -240,6 +268,115 @@ struct SandboxFile: Codable, Equatable, Identifiable {
     var relativePath: String
     var sizeBytes: Int64
     var modifiedAt: Date
+}
+
+struct SandboxBrowserVisit: Codable, Equatable, Identifiable {
+    var id: String
+    /// "Safari", "Chrome", "Firefox", "Brave", "Edge" or "Opera".
+    var browser: String
+    var domain: String
+    var url: String
+    var title: String?
+    var visitedAt: Date
+}
+
+struct SandboxApp: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var bundleID: String?
+    var sizeBytes: Int64
+    var fileCount: Int
+    var modifiedAt: Date?
+}
+
+struct SandboxCall: Codable, Equatable, Identifiable {
+    var id: String
+    var number: String
+    var durationSeconds: Int
+    var date: Date
+    var outgoing: Bool
+    var missed: Bool
+}
+
+struct SandboxCalendarEvent: Codable, Equatable, Identifiable {
+    var id: String
+    var title: String
+    var start: Date
+    var end: Date?
+    var allDay: Bool
+    var location: String?
+}
+
+struct SandboxNote: Codable, Equatable, Identifiable {
+    var id: String
+    var title: String
+    var modifiedAt: Date
+}
+
+struct SandboxReminder: Codable, Equatable, Identifiable {
+    var id: String
+    var title: String
+    var dueDate: Date?
+}
+
+struct SandboxExtras: Codable, Equatable {
+    var calls: [SandboxCall]? = nil
+    var events: [SandboxCalendarEvent]? = nil
+    var notes: [SandboxNote]? = nil
+    var reminders: [SandboxReminder]? = nil
+    /// Up to 60 contact names.
+    var contacts: [String]? = nil
+    var contactCount: Int? = nil
+    var wifiNetworks: [String]? = nil
+    var alarms: [String]? = nil
+}
+
+// MARK: - Screen Time store probe
+
+/// Result of probing iOS's private Screen Time stores through the App Group sandbox bridge.
+struct ScreenTimeProbeData: Codable, Equatable {
+    /// "ok" when the probe ran, "unavailable" when the bridge can't run on this phone.
+    var status: String
+    var message: String?
+    var probedAt: Date?
+    var osVersion: String?
+    var bridgeAvailable: Bool
+    var containersScanned: Int
+    var containersReached: Int
+    var notes: [String]
+    var targets: [ScreenTimeProbeTarget]
+    var databases: [ScreenTimeProbeDatabase]
+}
+
+struct ScreenTimeProbeTarget: Codable, Equatable, Identifiable {
+    var path: String
+    var label: String
+    var kind: String
+    var identifier: String?
+    var accessible: Bool
+    var error: String?
+    var fileCount: Int
+    var note: String?
+    var id: String { path }
+}
+
+struct ScreenTimeProbeDatabase: Codable, Equatable, Identifiable {
+    var path: String
+    var relativePath: String
+    var identifier: String?
+    var sizeBytes: Int64
+    var tableCount: Int
+    var tables: [ScreenTimeProbeTable]
+    var usageRows: Int?
+    var apps: [String]?
+    var note: String?
+    var id: String { path }
+}
+
+struct ScreenTimeProbeTable: Codable, Equatable, Identifiable {
+    var name: String
+    var rows: Int?
+    var id: String { name }
 }
 
 // MARK: - Local persistence
@@ -253,6 +390,8 @@ struct StoredMonitorData: Codable {
     var location: LocationInfo?
     var sandbox: SandboxData? = nil
     var permaConnect: Bool? = nil
+    var screenTimeProbe: ScreenTimeProbeData? = nil
+    var blockedDomains: [String]? = nil
 }
 
 struct StoredViewerData: Codable {
