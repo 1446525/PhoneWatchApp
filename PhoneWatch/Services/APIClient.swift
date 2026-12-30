@@ -1,0 +1,138 @@
+//
+//  APIClient.swift
+//  PhoneWatch
+//
+
+import Foundation
+
+enum APIError: LocalizedError {
+    case invalidCode
+    case invalidResponse
+    case server(String)
+    case network(String)
+    case message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidCode:
+            return "Enter the full 8-character pairing code."
+        case .invalidResponse:
+            return "PhoneWatch returned an unexpected response. Try again."
+        case .server(let message), .network(let message), .message(let message):
+            return message
+        }
+    }
+}
+
+struct APIClient {
+    static let shared = APIClient()
+    static let baseURL = URL(string: "https://phonewatch-api.phonewatch-rio.workers.dev")!
+
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 30
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
+    // MARK: - Helpers
+
+    static func normalizeCode(_ raw: String) -> String {
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        return String(raw.uppercased().filter { allowed.contains($0) }.prefix(8))
+    }
+
+    static func webDashboardURL(for rawCode: String) -> URL? {
+        let code = normalizeCode(rawCode)
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "code", value: code)]
+        return components?.url
+    }
+
+    // MARK: - Endpoints
+
+    func register(name: String, model: String, platform: String, appVersion: String) async throws -> DeviceRegistration {
+        struct RequestBody: Encodable {
+            let name: String
+            let model: String
+            let platform: String
+            let appVersion: String
+        }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(
+            RequestBody(name: name, model: model, platform: platform, appVersion: appVersion)
+        )
+        let data = try await send(request)
+        do {
+            return try APIJSON.decoder().decode(DeviceRegistration.self, from: data)
+        } catch {
+            throw APIError.invalidResponse
+        }
+    }
+
+    func pushSnapshot(deviceId: String, secret: String, snapshot: Snapshot) async throws {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/snapshot"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try APIJSON.encoder().encode(snapshot)
+        _ = try await send(request)
+    }
+
+    func fetchDashboard(code rawCode: String) async throws -> ViewerPayload {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)"))
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await send(request)
+        do {
+            return try APIJSON.decoder().decode(ViewerPayload.self, from: data)
+        } catch {
+            throw APIError.invalidResponse
+        }
+    }
+
+    // MARK: - Transport
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError {
+            if error.code == .timedOut {
+                throw APIError.network("PhoneWatch took too long to respond. Check your connection and try again.")
+            }
+            throw APIError.network("Couldn't reach PhoneWatch. Check your internet connection and try again.")
+        } catch {
+            throw APIError.network("Couldn't reach PhoneWatch. Try again in a moment.")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let serverMessage = (try? JSONDecoder().decode(ServerError.self, from: data))?.error
+            if http.statusCode == 404 {
+                throw APIError.server("No phone is paired with that code. Check the code on the monitored phone.")
+            }
+            if http.statusCode == 400, let serverMessage {
+                throw APIError.server(serverMessage)
+            }
+            throw APIError.server(serverMessage ?? "PhoneWatch couldn't complete that request. Try again.")
+        }
+        return data
+    }
+
+    private struct ServerError: Decodable {
+        let error: String
+    }
+}
