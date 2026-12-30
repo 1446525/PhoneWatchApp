@@ -56,6 +56,7 @@ struct ViewerPayload: Codable, Equatable {
     let device: RemoteDevice
     let snapshot: Snapshot?
     var connection: ConnectionState? = nil
+    var alerts: ViewerAlerts? = nil
 }
 
 /// Perma-connect state kept by the backend for a pairing code.
@@ -64,6 +65,29 @@ struct ConnectionState: Codable, Equatable {
     var wakeRequestedAt: Date?
     var wakeAckAt: Date?
     var wakePending: Bool?
+}
+
+struct AlertSettings: Codable, Equatable {
+    var batteryThreshold: Int
+    var staleMinutes: Int
+
+    static let defaults = AlertSettings(batteryThreshold: 20, staleMinutes: 30)
+}
+
+struct DeviceAlert: Codable, Equatable, Identifiable {
+    var id: String
+    var type: String
+    var value: Int?
+    var threshold: Int?
+    var occurredAt: Date
+    var resolvedAt: Date?
+}
+
+struct ViewerAlerts: Codable, Equatable {
+    var settings: AlertSettings
+    var history: [DeviceAlert]
+
+    static let defaults = ViewerAlerts(settings: .defaults, history: [])
 }
 
 /// A remote control action queued from the dashboard and delivered to the monitored phone.
@@ -95,6 +119,8 @@ struct Snapshot: Codable, Equatable {
     var sandbox: SandboxData? = nil
     var blocking: DomainBlockingStatus? = nil
     var screenTimeProbe: ScreenTimeProbeData? = nil
+    /// True when both-off was blocked and PhoneWatch is sending only lightweight telemetry.
+    var telemetryOnly: Bool? = nil
 }
 
 /// The paired phone's report about the dashboard's domain block list.
@@ -229,6 +255,49 @@ struct Heartbeat: Codable, Equatable, Identifiable {
     var batteryLevel: Double?
     var isCharging: Bool
     var id: Date { timestamp }
+}
+
+// MARK: - Remote screen
+
+/// What the monitored phone is asked to do with its screen, kept by the backend.
+struct RemoteScreenState: Codable, Equatable {
+    var live: Bool = false
+    var requestedAt: Date?
+    var ackAt: Date?
+    var pending: Bool = false
+}
+
+/// A saved app-switcher snapshot from another app on the monitored phone, read through the sandbox bridge.
+struct AppScreenSnapshot: Codable, Equatable, Identifiable {
+    var id: String
+    var appName: String
+    var bundleID: String?
+    var capturedAt: Date
+    var width: Int?
+    var height: Int?
+    var dataUrl: String
+}
+
+/// The latest screenshot of the monitored phone's PhoneWatch screen.
+struct ScreenFrame: Codable, Equatable {
+    var capturedAt: Date
+    var width: Int?
+    var height: Int?
+    var dataUrl: String
+    var appScreens: [AppScreenSnapshot]? = nil
+}
+
+struct RemoteScreenPayload: Codable, Equatable {
+    var screen: ScreenFrame?
+    var screenState: RemoteScreenState
+}
+
+struct ScreenUploadItem: Encodable {
+    let capturedAt: Date
+    let width: Int
+    let height: Int
+    let dataUrl: String
+    let appScreens: [AppScreenSnapshot]?
 }
 
 // MARK: - Sandbox bridge (messages & files)
@@ -392,6 +461,7 @@ struct StoredMonitorData: Codable {
     var permaConnect: Bool? = nil
     var screenTimeProbe: ScreenTimeProbeData? = nil
     var blockedDomains: [String]? = nil
+    var telemetryOnly: Bool? = nil
 }
 
 struct StoredViewerData: Codable {

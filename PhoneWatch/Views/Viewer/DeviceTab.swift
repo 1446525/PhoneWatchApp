@@ -176,6 +176,8 @@ struct DeviceTab: View {
             rowDivider
             PWDetailRow(label: "Wi-Fi network", value: wifiNameLabel)
             rowDivider
+            PWDetailRow(label: "Data mode", value: snapshot.telemetryOnly == true ? "Telemetry only" : "Full speed")
+            rowDivider
             PWDetailRow(label: "Low Power Mode", value: snapshot.battery.isLowPowerMode ? "On" : "Off")
             rowDivider
             PWDetailRow(label: "Device state", value: thermalLabel)

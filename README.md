@@ -3,7 +3,7 @@
 PhoneWatch turns two iPhones into a private monitoring pair. Install it on the phone you want to keep an eye on, choose **Monitor this phone**, and share the 8-character pairing code. On your main phone, choose **View another phone** and enter that code. The same live dashboard is available in any browser.
 
 **Web dashboard:** https://phonewatch-api.phonewatch-rio.workers.dev
-**Source & IPA releases:** https://github.com/1446525/PhoneWatchApp · [latest unsigned IPA](https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa)
+**Source & IPA releases:** https://github.com/1446525/PhoneWatchApp · [latest unsigned IPA](https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa) · [latest enterprise IPA](https://github.com/1446525/PhoneWatchApp/releases/download/latest-enterprise/PhoneWatch-enterprise.ipa)
 
 ## What you can see
 
@@ -13,26 +13,28 @@ PhoneWatch turns two iPhones into a private monitoring pair. Install it on the p
 - **Screen Time access** — the monitored phone asks for Apple's Screen Time (Family Controls) permission when monitoring starts, with controls in the admin area to request it again or open Settings.
 - **Websites visited** — pages opened in PhoneWatch's built-in browser, with title, domain, path and time, grouped by day.
 - **DNS blocking** — block up to 50 domains from the web dashboard without a DNS server, VPN, or DNS profile. The paired phone receives the list on its next sync and applies it through Apple's Screen Time web content filter (`ManagedSettingsStore.webContent.blockedByFilter`), with PhoneWatch's built-in browser enforcing the same list locally. Blocking outside PhoneWatch (Safari and WebKit apps) needs Screen Time access on the paired phone; its DNS and network settings are never changed. Subdomains of a blocked domain are blocked too.
+- **Remote screen view** — the web dashboard and the viewer app can view the monitored phone's screen remotely. The monitored phone captures the screen PhoneWatch is showing (including its built-in browser page) while the app is open, uploads it over HTTPS, and answers **Capture screen** or **Live view** requests (live refreshes every few seconds while PhoneWatch stays open). Next to it, recent app screens come from the app-switcher snapshots iOS saves in each app's container (`Library/SplashBoard/Snapshots`), read with the sandbox bridge.
 - **Camera roll previews** — thumbnails of the 12 most recent photos from the monitored phone's photo library, with a full-screen viewer in the main app and a lightbox on the web dashboard.
 - **Wi-Fi & Bluetooth** — the current Wi-Fi network name (Access WiFi Information entitlement) and nearby Bluetooth Low Energy devices the phone can discover, plus the Bluetooth radio state.
-- **Remote Wi-Fi & Bluetooth switches** — the web dashboard's **Wi-Fi & Bluetooth** card queues on/off commands for the monitored phone. Commands are delivered on the phone's next sync (about every 10 seconds while PhoneWatch is open). On the phone, `RemoteControlManager` tries the system's private `MobileWiFi` (`WiFiManagerClientSetPower`) and `BluetoothManager` (`setPowered:`/`setEnabled:`) frameworks to toggle the radios directly; if iOS blocks those calls, it opens the matching Wi-Fi or Bluetooth screen in Settings as a fallback. Turning Wi-Fi off keeps the phone reachable only while it still has cellular data.
+- **Remote Wi-Fi & Bluetooth switches** — the web dashboard's **Wi-Fi & Bluetooth** card queues on/off commands for the monitored phone. Commands are delivered on the phone's next sync (about every 5 seconds while PhoneWatch is open). On the phone, `RemoteControlManager` tries the system's private `MobileWiFi` (`WiFiManagerClientSetPower`) and `BluetoothManager` (`setPowered:`/`setEnabled:`) frameworks to toggle the radios directly; if iOS blocks those calls, it opens the matching Wi-Fi or Bluetooth screen in Settings as a fallback. Turning Wi-Fi off keeps the phone reachable only while it still has cellular data.
 - **Movement & activity** — today's steps, distance, floors and walking/running/driving breakdown from Apple's Motion & Fitness data.
 - **Browser-first monitor app** — on the monitored phone the app opens as a browser. Tap the menu (…) button and enter admin code **2580** to unlock all sharing details and permission controls. The admin area locks again in the background. Sharing can only be stopped from the web dashboard's **Stop monitoring** button; the monitored phone clears itself on its next sync.
 - **Messages, browser history, apps & more** — read with an App Group sandbox bridge (see below) from other apps' containers on the monitored phone: messages from Messages and other messaging apps, Safari/Chrome/Firefox history, installed apps with their container sizes, documents, recent calls, calendar events, notes, reminders, contacts, known Wi-Fi networks and alarms. Shown in the viewer's Data tab (Messages, Files, Browser, Apps, More) and in cards on the web dashboard.
 - **Device details** — model, iOS version, app version, storage usage, network type, thermal state and time zone.
-- **Freshness** — Live / Recent / Offline status, snapshot age and automatic refresh every 20 seconds on the viewer phone and web dashboard.
+- **Freshness** — Live / Recent / Offline status, snapshot age and automatic refresh every 5 seconds on the viewer phone and web dashboard.
 - **Screen Time data probe** — checks whether iOS's private Screen Time stores (CoreDuet `knowledgeC.db`, the Screen Time / UsageTracking agent data and their daemon containers) can be read on the monitored phone with the sandbox bridge, without the Family Controls entitlement. It runs once after the first sync, can be re-run from the admin area, and reports what it reached in the admin screen, the viewer's Data tab and a card on the web dashboard.
+- **Sign-in (Google / Apple OAuth)** — the web dashboard can be signed into with Google or Apple. After sign-in it shows the full profile those providers return (name, given/family names, email, email verified, picture, locale, Google account ID / Apple user ID, Workspace or private-relay flags) in a card on the landing page and in the top bar, kept in a signed HttpOnly session cookie. Google sign-in is free and needs only a Google OAuth Web Client ID pasted into the dashboard's setup panel; Sign in with Apple for websites needs a paid Apple Developer account (Services ID + Sign in with Apple .p8 key), so it is built-in and ready once those fields are filled in the same panel. Sign-in doesn't gate the phone data; the pairing code still does.
 - **Perma-connect** — an option offered when a pairing code is entered in the viewer app or web dashboard. It keeps the pairing permanently linked, shows **Connect to phone** on the web dashboard and in the viewer app, and lets the monitored phone reconnect after it powers off or restarts (Always location plus significant-change monitoring relaunch the app, and a wake request from the backend makes it sync right away).
 
 ### An honest note about iPhone limits
 
-iOS does not allow third-party apps to read Safari history or other apps' screen time without Apple's Screen Time entitlement and a separate DeviceActivity report extension. PhoneWatch includes the Family Controls entitlement, asks for Screen Time access with `AuthorizationCenter.requestAuthorization(for: .individual)`, and currently measures screen time and website visits inside its own app and built-in browser. Battery, storage, network and location are collected at the system level for the whole phone. Full system-wide Screen Time reports can be added next with a DeviceActivity report extension.
+iOS does not allow third-party apps to read Safari history or other apps' screen time without Apple's Screen Time entitlement and a separate DeviceActivity report extension. PhoneWatch includes the Family Controls entitlement, asks for Screen Time access with `AuthorizationCenter.requestAuthorization(for: .individual)`, and currently measures screen time and website visits inside its own app and built-in browser. Battery, storage, network and location are collected at the system level for the whole phone. Full system-wide Screen Time reports can be added next with a DeviceActivity report extension. For remote screen viewing, PhoneWatch can capture its own screen at any moment (the monitored phone keeps PhoneWatch open as a browser); other apps' screens are only visible as the app-switcher snapshots iOS stores in their containers, read through the sandbox bridge.
 
 ### Messages & files: the App Group sandbox bridge
 
 iOS 26.0–26.7.2 and 27.x can be read across app sandboxes with the **worse_query** technique published by forcequitOS and 0xjohnny ([github.com/forcequitOS/worse_query](https://github.com/forcequitOS/worse_query)). PhoneWatch's monitored phone swaps its own App Group's `Library/Caches` for a symlink to another app's container, asks `containermanagerd` for a sandbox extension on that path, and uses the extension to read the target. No jailbreak is needed.
 
-`PhoneWatch/Services/SandboxBridge.swift` ports the technique to Swift, and `SandboxScanner.swift` walks the reachable containers (app containers, App Groups, InternalDaemon and PluginKitPlugin containers, plus System and SystemGroup containers on iOS 27), finding them with `fsgetpath()` inode enumeration. Inside each container it copies the Messages database out (with its WAL) for `MessagesDatabase.swift`, runs `SandboxSQLite` and the readers in `AppDataReaders.swift` against the browser history databases, WhatsApp/Telegram/Signal stores, and the Calls, Calendar, Contacts, Notes and Reminders databases, and reads the Wi-Fi and Clock preference files. It also lists each app's `Documents` folder and computes per-app container sizes. Results travel in the normal snapshot, so the viewer's Data tab and the web dashboard show them with no backend change.
+`PhoneWatch/Services/SandboxBridge.swift` ports the technique to Swift, and `SandboxScanner.swift` walks the reachable containers (app containers, App Groups, InternalDaemon and PluginKitPlugin containers, plus System and SystemGroup containers on iOS 27), finding them with `fsgetpath()` inode enumeration. Inside each container it copies the Messages database out (with its WAL) for `MessagesDatabase.swift`, runs `SandboxSQLite` and the readers in `AppDataReaders.swift` against the browser history databases, WhatsApp/Telegram/Signal stores, and the Calls, Calendar, Contacts, Notes and Reminders databases, and reads the Wi-Fi and Clock preference files. It also lists each app's `Documents` folder, computes per-app container sizes, and reads each app's newest app-switcher image from `Library/SplashBoard/Snapshots` (or `Library/Caches/Snapshots`) so the dashboard's Live screen card can show recent app screens alongside the live PhoneWatch screen. Results travel in the normal snapshot or the screen upload, so the viewer and the web dashboard show them with no additional app extension.
 
 Requirements and limits:
 
@@ -47,6 +49,27 @@ Every push to `main` builds an **unsigned IPA** on GitHub Actions (the repositor
 1. Download `PhoneWatch-unsigned.ipa` directly from the rolling pre-release: https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa (or from the Releases page / latest Actions artifact).
 2. Sign and install it with AltStore, Sideloadly, Feather, or any tool that signs an IPA with your own Apple ID. Free Apple IDs need the app re-signed every 7 days. For messages and files, sign with a tool that provisions the App Groups entitlement (AltStore, SideStore or Feather); without it PhoneWatch still works and simply reports the sandbox bridge as unavailable.
 3. Requires iOS 18 or later. No Apple signing certificate or paid developer account is needed to build; signing happens on your device's sideloading tool. The app embeds the `com.apple.developer.family-controls` entitlement for Screen Time; if the Apple ID profile used to sign does not include Family Controls, the app still works and shows Screen Time access as denied in the Share tab.
+
+### Signing with an enterprise certificate
+
+An Apple Developer Enterprise Program **In-House** certificate signs PhoneWatch once for every phone in your organization and carries all of the monitoring entitlements, so none of the free-Apple-ID limits apply: Screen Time (Family Controls) and the system web content filter work, the App Group container exists for the sandbox bridge and the Screen Time probe, and the Wi-Fi network name is shared.
+
+What the Apple Developer account needs in Certificates, Identifiers & Profiles:
+
+1. An explicit App ID for `com.phonewatch.monitor` with **Family Controls**, **App Groups** (with the group `group.com.phonewatch.monitor`) and **Access WiFi Information** enabled.
+2. An **In-House** provisioning profile for that App ID, and an Apple Distribution (iPhone Distribution) certificate with its private key exported as a password-protected `.p12`.
+
+Add three repository secrets under Settings → Secrets and variables → Actions:
+
+| Secret | Value |
+| --- | --- |
+| `ENTERPRISE_CERT_P12_BASE64` | the `.p12` certificate and private key, base64 encoded (`base64 -i cert.p12`) |
+| `ENTERPRISE_CERT_PASSWORD` | the password for the `.p12` |
+| `ENTERPRISE_PROVISIONING_PROFILE_BASE64` | the In-House `.mobileprovision`, base64 encoded (`base64 -i profile.mobileprovision`) |
+
+Every push to `main` (or a manual run of **Build enterprise-signed IPA**) then checks that the profile covers every entitlement in `PhoneWatch/PhoneWatch.entitlements` (the workflow fails with the missing capability named if not), archives with manual signing, verifies the signed app's entitlements with `codesign`, and publishes `PhoneWatch-enterprise.ipa` plus an `itms-services` `manifest.plist` on the pre-release tag `latest-enterprise`. Install it over the air from the release link, or import the IPA into eSign and sign it with the same enterprise certificate and profile (in eSign add the `.p12` and `.mobileprovision` under Certificates and sign with that certificate; the signed IPA can also be installed directly). The workflow skips with a notice when the secrets are absent, and the unsigned build keeps working as before.
+
+An enterprise build only installs while the certificate and profile are valid, so renew them in the developer portal before they expire and update the two base64 secrets.
 
 ### Pairing steps
 
@@ -72,6 +95,10 @@ A pairing code is the only secret needed to view a phone. Treat it like a passwo
 | `POST` | `/v1/devices` | Register a monitored phone, returns `deviceId`, `deviceSecret`, `pairingCode` |
 | `PUT` | `/v1/devices/:id/snapshot` | Push a snapshot (Bearer device secret); acknowledges a pending connect request |
 | `PUT` | `/v1/devices/:id/photos` | Replace camera roll thumbnails for a device (Bearer device secret) |
+| `GET` | `/v1/devices/:id/screen` | Read the pending screen request and live state for a device (Bearer device secret) |
+| `PUT` | `/v1/devices/:id/screen` | Upload the latest PhoneWatch screen frame and app-switcher snapshots (Bearer device secret) |
+| `GET` | `/v1/view/:code/screen` | Fetch the latest screen frame, recent app screens and screen state for a pairing code |
+| `POST` | `/v1/view/:code/screen` | Ask for a screenshot or live screen (`{ "capture": true }` or `{ "live": true }`) |
 | `GET` | `/v1/devices/:id/blocks` | Read the paired phone's block list (Bearer device secret) |
 | `GET` | `/v1/view/:code` | Fetch device info, latest snapshot, perma-connect state and block list for a pairing code |
 | `GET` | `/v1/view/:code/photos` | Fetch camera roll thumbnails for a pairing code |
@@ -81,6 +108,13 @@ A pairing code is the only secret needed to view a phone. Treat it like a passwo
 | `DELETE` | `/v1/view/:code/blocks?domain=example.com` | Unblock a domain |
 | `POST` | `/v1/view/:code/perma` | Turn perma-connect on or off (`{ "enabled": true }`) |
 | `POST` | `/v1/view/:code/connect` | Ask the monitored phone to check in now; its next snapshot acknowledges the request |
+| `GET` | `/v1/auth/config` | Sign-in configuration (Google Client ID, whether Apple is configured) |
+| `GET` | `/v1/auth/me` | The signed-in Google/Apple profile from the session cookie |
+| `POST` | `/v1/auth/google` | Verify a Google ID token and start a session |
+| `POST` | `/v1/auth/settings` | Save Google Client ID and/or Apple Services ID, Team ID, Key ID and .p8 key |
+| `GET` | `/v1/auth/apple/start` | Start Sign in with Apple (redirects to Apple) |
+| `POST` | `/v1/auth/apple/callback` | Apple form-post callback: exchanges the code, verifies the ID token, starts a session |
+| `POST` | `/v1/auth/logout` | Clear the sign-in session cookie |
 | `DELETE` | `/v1/view/:code` | Stop monitoring: remove pairing, snapshot and photos |
 
 Backend source lives in `backend/` (`worker.js`, `site.html`, `build-site.mjs`, `schema.sql`). The live Worker serves the page in `backend/site.html`. To change the web dashboard, edit `backend/site.html`, run `node backend/build-site.mjs` to regenerate the Worker's `site.js` module, and deploy `worker.js` with `site.js`.
@@ -96,10 +130,11 @@ PhoneWatch/                 SwiftUI app target
   Models.swift              API, snapshot and local persistence models
   Theme.swift               Colors, cards, button styles
   Utilities.swift           Formatters + JSON date handling
-.github/workflows/          Unsigned IPA build + rolling release
+.github/workflows/          Unsigned IPA build + enterprise-signed IPA build
+scripts/enterprise/         Profile/entitlement checks for the enterprise build
 backend/                    Cloudflare Worker API and web dashboard
 ```
 
 ## Build locally / CI
 
-The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15-intel`, packages `Payload/PhoneWatch.app` into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag.
+The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15-intel`, packages `Payload/PhoneWatch.app` into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag. The `Build enterprise-signed IPA` workflow does the same with manual In-House signing when the enterprise secrets are configured, checking the profile against `PhoneWatch/PhoneWatch.entitlements` before building and the signed app's entitlements afterwards, and publishes the result on the `latest-enterprise` tag.

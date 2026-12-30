@@ -37,6 +37,8 @@ struct OverviewTab: View {
                     demoBanner
                 }
                 header
+                ViewerAlertsCard(payload: payload)
+                ScreenCard()
                 batteryCard
                 screenTimeCard
                 movementCard
@@ -98,6 +100,9 @@ struct OverviewTab: View {
                 PresencePill(state: PresenceState(lastSeen: lastSeen))
                 if snapshot.battery.isLowPowerMode {
                     PWInfoChip(text: "Low Power Mode", tint: .pwAmber)
+                }
+                if snapshot.telemetryOnly == true {
+                    PWInfoChip(text: "Telemetry only", tint: .pwBlue)
                 }
                 if snapshot.device.thermalState != "nominal" {
                     PWInfoChip(text: snapshot.device.thermalState.capitalized, tint: .pwAmber)

@@ -5,6 +5,7 @@
 
 import Foundation
 import SwiftUI
+import UserNotifications
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -26,6 +27,14 @@ final class AppModel: ObservableObject {
     @Published var viewerPermaConnect = false
     @Published var viewerConnecting = false
     @Published var viewerConnectError: String?
+    @Published var viewerAlertSettingsSaving = false
+    @Published var viewerAlertSettingsError: String?
+    @Published var viewerNotificationsAuthorized = false
+    @Published var viewerNotificationsDenied = false
+    @Published var viewerScreen: ScreenFrame?
+    @Published var viewerScreenState = RemoteScreenState()
+    @Published var viewerScreenLoading = false
+    @Published var viewerScreenError: String?
 
     let monitor: MonitorEngine
 
@@ -38,6 +47,7 @@ final class AppModel: ObservableObject {
     private let viewerPhotosCacheName = "viewer-photos.json"
     private var photosLoadedForCode: String?
     private var permaToggleInFlight = false
+    private var screenPollTask: Task<Void, Never>?
 
     private init() {
         monitor = MonitorEngine()
@@ -109,6 +119,9 @@ final class AppModel: ObservableObject {
             let payload = try await APIClient.shared.fetchDashboard(code: code)
             let stored = StoredViewerData(code: code, payload: payload)
             LocalFiles.shared.write(stored, to: viewerCacheName)
+            if let oldCode = viewerCode, oldCode != code {
+                ViewerAlertNotifications.shared.clearStaleSync(code: oldCode)
+            }
             UserDefaults.standard.set(code, forKey: viewerCodeKey)
             viewerCode = code
             viewerPayload = payload
@@ -117,6 +130,11 @@ final class AppModel: ObservableObject {
             viewerPhotosError = nil
             photosLoadedForCode = nil
             LocalFiles.shared.remove(viewerPhotosCacheName)
+            stopScreenPolling()
+            viewerScreen = nil
+            viewerScreenState = RemoteScreenState()
+            viewerScreenError = nil
+            await updateLocalViewerAlerts(payload, code: code)
 
             let serverPerma = payload.connection?.permaConnect ?? false
             let wantsPerma = permaConnect || serverPerma
@@ -209,6 +227,7 @@ final class AppModel: ObservableObject {
             let payload = try await APIClient.shared.fetchDashboard(code: code)
             guard viewerCode == code else { return }
             viewerPayload = payload
+            await updateLocalViewerAlerts(payload, code: code)
             viewerRefreshError = nil
             if !permaToggleInFlight, let serverPerma = payload.connection?.permaConnect {
                 applyViewerPerma(serverPerma)
@@ -218,6 +237,63 @@ final class AppModel: ObservableObject {
             guard viewerCode == code else { return }
             viewerRefreshError = error.localizedDescription
         }
+    }
+
+    // MARK: - Viewer alerts
+
+    @discardableResult
+    func updateViewerAlertSettings(_ settings: AlertSettings) async -> Bool {
+        guard !isDemo, let code = viewerCode else { return false }
+        viewerAlertSettingsSaving = true
+        viewerAlertSettingsError = nil
+        defer { viewerAlertSettingsSaving = false }
+
+        do {
+            let alerts = try await APIClient.shared.updateViewerAlertSettings(code: code, settings: settings)
+            guard viewerCode == code, var payload = viewerPayload else { return false }
+            payload.alerts = alerts
+            viewerPayload = payload
+            LocalFiles.shared.write(StoredViewerData(code: code, payload: payload), to: viewerCacheName)
+            await updateLocalViewerAlerts(payload, code: code)
+            return true
+        } catch {
+            guard viewerCode == code else { return false }
+            viewerAlertSettingsError = error.localizedDescription
+            return false
+        }
+    }
+
+    func requestViewerAlertNotifications() async {
+        let status = await ViewerAlertNotifications.shared.requestAuthorization()
+        viewerNotificationsAuthorized = status == .authorized || status == .provisional || status == .ephemeral
+        viewerNotificationsDenied = status == .denied
+        if let code = viewerCode, let payload = viewerPayload {
+            await updateLocalViewerAlerts(payload, code: code)
+        }
+    }
+
+    private func updateLocalViewerAlerts(_ payload: ViewerPayload, code: String) async {
+        guard !isDemo, let alerts = payload.alerts else { return }
+        let notifications = ViewerAlertNotifications.shared
+        let status = await notifications.authorizationStatus()
+        viewerNotificationsAuthorized = status == .authorized || status == .provisional || status == .ephemeral
+        viewerNotificationsDenied = status == .denied
+
+        await notifications.scheduleStaleSync(
+            code: code,
+            deviceName: payload.device.name,
+            lastSeen: payload.device.lastSeenAt,
+            thresholdMinutes: alerts.settings.staleMinutes
+        )
+
+        let key = "phonewatch.viewerAlertNotified.\(code)"
+        var notified = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        for alert in alerts.history where alert.type == "battery_low" && alert.resolvedAt == nil && !notified.contains(alert.id) {
+            if await notifications.notifyLowBattery(alert, deviceName: payload.device.name) {
+                notified.insert(alert.id)
+            }
+        }
+        UserDefaults.standard.set(Array(notified.suffix(100)), forKey: key)
     }
 
     // MARK: - Photos
@@ -241,9 +317,115 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Remote screen
+
+    func refreshViewerScreen() async {
+        guard !isDemo, let code = viewerCode, !viewerScreenLoading else { return }
+        viewerScreenLoading = true
+        defer { viewerScreenLoading = false }
+        do {
+            let payload = try await APIClient.shared.fetchScreen(code: code)
+            guard viewerCode == code, !isDemo else { return }
+            viewerScreen = payload.screen
+            viewerScreenState = payload.screenState
+            viewerScreenError = nil
+            updateScreenPolling()
+        } catch {
+            guard viewerCode == code else { return }
+            viewerScreenError = error.localizedDescription
+        }
+    }
+
+    func requestViewerScreenCapture() async {
+        guard !isDemo, let code = viewerCode else { return }
+        viewerScreenError = nil
+        do {
+            let state = try await APIClient.shared.setScreenState(code: code, capture: true)
+            guard viewerCode == code else { return }
+            viewerScreenState = state
+            updateScreenPolling()
+        } catch {
+            guard viewerCode == code else { return }
+            viewerScreenError = error.localizedDescription
+        }
+    }
+
+    func setViewerScreenLive(_ enabled: Bool) async {
+        guard !isDemo, let code = viewerCode else { return }
+        viewerScreenError = nil
+        do {
+            let state = try await APIClient.shared.setScreenState(code: code, live: enabled, capture: enabled)
+            guard viewerCode == code else { return }
+            viewerScreenState = state
+            updateScreenPolling()
+            if enabled { await refreshViewerScreen() }
+        } catch {
+            guard viewerCode == code else { return }
+            viewerScreenError = error.localizedDescription
+        }
+    }
+
+    private func updateScreenPolling() {
+        if viewerScreenState.pending, let requested = viewerScreenState.requestedAt,
+           Date().timeIntervalSince(requested) > 45 {
+            viewerScreenState.pending = false
+        }
+        let state = viewerScreenState
+        let pendingExpired: Bool
+        if state.pending, let requested = state.requestedAt {
+            pendingExpired = Date().timeIntervalSince(requested) > 45
+        } else {
+            pendingExpired = false
+        }
+        let needsPolling = !isDemo && viewerCode != nil && (state.live || (state.pending && !pendingExpired))
+        guard needsPolling else {
+            stopScreenPolling()
+            return
+        }
+        guard screenPollTask == nil else { return }
+        screenPollTask = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let current = self.viewerScreenState
+                if self.isDemo || self.viewerCode == nil { break }
+                if !current.live && !current.pending { break }
+                if !current.live, current.pending, let requested = current.requestedAt,
+                   Date().timeIntervalSince(requested) > 45 { break }
+                let delay: UInt64 = current.live ? 3_500_000_000 : 2_000_000_000
+                do {
+                    try await Task.sleep(nanoseconds: delay)
+                } catch {
+                    break
+                }
+                if Task.isCancelled || self.isDemo || self.viewerCode == nil { break }
+                ticks += 1
+                if self.viewerScreenState.live, ticks % 4 == 0, let code = self.viewerCode {
+                    _ = try? await APIClient.shared.setScreenState(code: code, live: true, keepalive: true)
+                }
+                await self.refreshViewerScreen()
+            }
+            await MainActor.run { [weak self] in
+                self?.screenPollTask = nil
+                if let self, !self.isDemo, self.viewerCode != nil {
+                    self.updateScreenPolling()
+                }
+            }
+        }
+    }
+
+    private func stopScreenPolling() {
+        screenPollTask?.cancel()
+        screenPollTask = nil
+    }
+
     // MARK: - Disconnect / demo
 
     func disconnectViewer() {
+        stopScreenPolling()
+        if let viewerCode {
+            ViewerAlertNotifications.shared.clearStaleSync(code: viewerCode)
+        }
         viewerCode = nil
         viewerPayload = nil
         viewerError = nil
@@ -257,6 +439,9 @@ final class AppModel: ObservableObject {
         viewerConnecting = false
         viewerConnectError = nil
         permaToggleInFlight = false
+        viewerScreen = nil
+        viewerScreenState = RemoteScreenState()
+        viewerScreenError = nil
         UserDefaults.standard.removeObject(forKey: viewerCodeKey)
         UserDefaults.standard.removeObject(forKey: viewerPermaKey)
         LocalFiles.shared.remove(viewerCacheName)
@@ -265,6 +450,7 @@ final class AppModel: ObservableObject {
 
     func startDemo() {
         selectRole(.viewer)
+        stopScreenPolling()
         isDemo = true
         viewerError = nil
         viewerRefreshError = nil
@@ -274,10 +460,14 @@ final class AppModel: ObservableObject {
         viewerPermaConnect = false
         viewerConnecting = false
         viewerConnectError = nil
+        viewerScreen = nil
+        viewerScreenState = RemoteScreenState()
+        viewerScreenError = nil
         viewerPayload = SampleData.payload
     }
 
     func exitDemo() {
+        stopScreenPolling()
         isDemo = false
         viewerRefreshError = nil
         viewerError = nil
@@ -286,6 +476,9 @@ final class AppModel: ObservableObject {
         photosLoadedForCode = nil
         viewerConnecting = false
         viewerConnectError = nil
+        viewerScreen = nil
+        viewerScreenState = RemoteScreenState()
+        viewerScreenError = nil
         if let code = viewerCode,
            let cached = LocalFiles.shared.read(StoredViewerData.self, from: viewerCacheName),
            APIClient.normalizeCode(cached.code) == code {
@@ -308,8 +501,10 @@ final class AppModel: ObservableObject {
                 monitor.beginForegroundSession()
                 monitor.refreshForegroundSensors()
                 Task { await monitor.syncNow() }
+                Task { await monitor.checkRemoteScreen() }
             } else if role == .viewer, !isDemo, viewerCode != nil {
                 Task { await refreshViewer(silent: true) }
+                Task { await refreshViewerScreen() }
             }
         case .background:
             if role == .monitor {

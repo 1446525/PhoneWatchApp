@@ -56,6 +56,7 @@ final class MonitorEngine: NSObject, ObservableObject {
     @Published var motionAccessError: String?
     @Published private(set) var wasStoppedRemotely = false
     @Published private(set) var permaConnect = false
+    @Published private(set) var telemetryOnly = false
     @Published private(set) var sandboxData: SandboxData?
     @Published private(set) var blockedDomains: [String] = []
     @Published private(set) var systemFilterActive = false
@@ -70,6 +71,10 @@ final class MonitorEngine: NSObject, ObservableObject {
     @Published private(set) var activeSessionStart: Date?
     @Published private(set) var storageTotalBytes: Int64?
     @Published private(set) var storageFreeBytes: Int64?
+    @Published private(set) var remoteScreenState = RemoteScreenState()
+    @Published private(set) var lastScreenUploadAt: Date?
+    @Published private(set) var screenCaptureInProgress = false
+    @Published var screenCaptureError: String?
 
     // MARK: - Private state
 
@@ -99,6 +104,11 @@ final class MonitorEngine: NSObject, ObservableObject {
     private var lastUploadedPhotoSignature: String?
     private var sandboxScanInProgress = false
     private var syncBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var appScreenSnapshots: [AppScreenSnapshot] = []
+    private var lastAppScreenScanAt: Date?
+    private var appScreenScanInProgress = false
+    private var lastOwnScreenFrame: CapturedScreen?
+    private var lastOwnScreenCapturedAt: Date?
 
     private static let relaunchRegionPrefix = "phonewatch.wake."
     private static let relaunchRegionRadii: [CLLocationDistance] = [150, 400, 1000, 3000]
@@ -121,6 +131,7 @@ final class MonitorEngine: NSObject, ObservableObject {
             sandboxData = loaded.sandbox
             screenTimeProbe = loaded.screenTimeProbe
             permaConnect = loaded.permaConnect ?? false
+            telemetryOnly = loaded.telemetryOnly ?? false
             blockedDomains = DomainBlocking.normalizeList(loaded.blockedDomains ?? [])
         } else {
             deviceLabel = defaultDeviceLabel
@@ -345,6 +356,7 @@ final class MonitorEngine: NSObject, ObservableObject {
         sandboxData = nil
         screenTimeProbe = nil
         permaConnect = false
+        telemetryOnly = false
         lastSnapshot = nil
         lastSyncedAt = nil
         lastGeocodeAttemptAt = nil
@@ -357,6 +369,15 @@ final class MonitorEngine: NSObject, ObservableObject {
         lastPhotoCheckAt = .distantPast
         lastUploadedPhotoSignature = nil
         photoAccessError = nil
+        remoteScreenState = RemoteScreenState()
+        lastScreenUploadAt = nil
+        screenCaptureInProgress = false
+        screenCaptureError = nil
+        appScreenSnapshots = []
+        lastAppScreenScanAt = nil
+        appScreenScanInProgress = false
+        lastOwnScreenFrame = nil
+        lastOwnScreenCapturedAt = nil
         LocalFiles.shared.remove(pendingCommandAcksFileName)
         save()
     }
@@ -380,7 +401,8 @@ final class MonitorEngine: NSObject, ObservableObject {
             sandbox: sandboxData,
             permaConnect: permaConnect,
             screenTimeProbe: screenTimeProbe,
-            blockedDomains: blockedDomains
+            blockedDomains: blockedDomains,
+            telemetryOnly: telemetryOnly
         )
         LocalFiles.shared.write(stored, to: monitorFileName)
     }
@@ -444,29 +466,39 @@ final class MonitorEngine: NSObject, ObservableObject {
             state: batteryState.pwLabel,
             isLowPowerMode: lowPowerMode
         )
+        let trimmed = telemetryOnly
         let screenTime = ScreenTimeData(
             todaySeconds: todayTrackedSeconds,
             daily: dailyUsageSnapshot(),
-            sessions: Array(sessions.suffix(60))
+            sessions: trimmed ? [] : Array(sessions.suffix(60))
         )
+        var snapshotBluetooth = bluetoothInfo
+        if trimmed {
+            snapshotBluetooth.devices = Array(bluetoothInfo.devices.prefix(4))
+        }
+        var snapshotMotion = motionInfo
+        if trimmed {
+            snapshotMotion.activityBreakdown = []
+        }
         return Snapshot(
             capturedAt: Date(),
             device: device,
             battery: battery,
             network: networkInfo,
             screenTime: screenTime,
-            browsing: Array(browsing.prefix(80)),
+            browsing: Array(browsing.prefix(trimmed ? 12 : 80)),
             location: location,
-            heartbeats: Array(heartbeats.suffix(48)),
-            bluetooth: bluetoothInfo,
-            motion: motionInfo,
-            sandbox: sandboxData,
-            blocking: DomainBlockingStatus(
+            heartbeats: Array(heartbeats.suffix(trimmed ? 12 : 48)),
+            bluetooth: snapshotBluetooth,
+            motion: snapshotMotion,
+            sandbox: trimmed ? nil : sandboxData,
+            blocking: trimmed ? nil : DomainBlockingStatus(
                 screenTimeAccess: screenTimeAccess.rawValue,
                 systemFilterActive: systemFilterActive,
                 appliedDomains: blockedDomains
             ),
-            screenTimeProbe: screenTimeProbe
+            screenTimeProbe: trimmed ? nil : screenTimeProbe,
+            telemetryOnly: telemetryOnly
         )
     }
 
@@ -484,14 +516,16 @@ final class MonitorEngine: NSObject, ObservableObject {
         sampleMetrics()
         recordHeartbeatIfNeeded()
         refreshWiFiSSID()
-        refreshMotionData()
-        await refreshSandboxData()
         await flushPendingCommandAcks()
-        if let domains = try? await APIClient.shared.fetchBlockedDomains(
-            deviceId: registration.deviceId,
-            secret: registration.deviceSecret
-        ) {
-            applyServerBlockedDomains(domains)
+        if !telemetryOnly {
+            refreshMotionData()
+            await refreshSandboxData()
+            if let domains = try? await APIClient.shared.fetchBlockedDomains(
+                deviceId: registration.deviceId,
+                secret: registration.deviceSecret
+            ) {
+                applyServerBlockedDomains(domains)
+            }
         }
         let snapshot = makeSnapshot()
         do {
@@ -513,11 +547,19 @@ final class MonitorEngine: NSObject, ObservableObject {
             lastSyncedAt = Date()
             syncError = nil
             save()
-            await syncPhotosIfNeeded()
-            startScreenTimeProbeIfNeeded()
+            if !telemetryOnly {
+                await syncPhotosIfNeeded()
+                startScreenTimeProbeIfNeeded()
+            }
             let commands = result.commands
             if !commands.isEmpty {
                 Task { await self.executeRemoteCommands(commands) }
+            }
+            if let screenState = result.screenState {
+                remoteScreenState = screenState
+                if (screenState.live || screenState.pending), !telemetryOnly {
+                    Task { await self.captureAndUploadScreen() }
+                }
             }
         } catch APIError.deviceStopped {
             handleDeviceStopped()
@@ -534,17 +576,155 @@ final class MonitorEngine: NSObject, ObservableObject {
         BackgroundRefresh.shared.schedule()
     }
 
+    // MARK: - Remote screen
+
+    /// Polls the backend for a screen request and captures this phone's screen while PhoneWatch
+    /// is open. The foreground loop calls this every few seconds; a sync result can also trigger it.
+    func checkRemoteScreen() async {
+        guard let registration, !screenCaptureInProgress else { return }
+        guard UIApplication.shared.applicationState == .active else { return }
+        do {
+            let state = try await APIClient.shared.fetchDeviceScreenState(
+                deviceId: registration.deviceId,
+                secret: registration.deviceSecret
+            )
+            guard registration.deviceId == self.registration?.deviceId else { return }
+            remoteScreenState = state
+            if state.live || state.pending {
+                await captureAndUploadScreen()
+            }
+        } catch APIError.deviceStopped {
+            handleDeviceStopped()
+        } catch {
+            // Polling is best effort; the next foreground cycle tries again.
+        }
+    }
+
+    private func captureAndUploadScreen() async {
+        guard let registration, !screenCaptureInProgress else { return }
+        guard UIApplication.shared.applicationState == .active else { return }
+        screenCaptureInProgress = true
+        defer { screenCaptureInProgress = false }
+
+        let captured: CapturedScreen?
+        if let frame = lastOwnScreenFrame, let at = lastOwnScreenCapturedAt,
+           Date().timeIntervalSince(at) < 1.5 {
+            captured = frame
+        } else {
+            captured = await ScreenCapture.captureKeyWindow()
+            if let captured {
+                lastOwnScreenFrame = captured
+                lastOwnScreenCapturedAt = Date()
+            }
+        }
+        guard let captured else {
+            screenCaptureError = "Couldn't capture this screen right now."
+            return
+        }
+
+        let item = ScreenUploadItem(
+            capturedAt: Date(),
+            width: captured.width,
+            height: captured.height,
+            dataUrl: captured.dataUrl,
+            appScreens: lastAppScreenScanAt == nil ? nil : appScreenSnapshots
+        )
+        do {
+            let state = try await APIClient.shared.uploadScreen(
+                deviceId: registration.deviceId,
+                secret: registration.deviceSecret,
+                screen: item
+            )
+            guard registration.deviceId == self.registration?.deviceId else { return }
+            if let state { remoteScreenState = state }
+            lastScreenUploadAt = Date()
+            screenCaptureError = nil
+            refreshAppScreenSnapshotsIfNeeded()
+        } catch APIError.deviceStopped {
+            handleDeviceStopped()
+        } catch {
+            screenCaptureError = "Couldn't share the screen: \(error.localizedDescription)"
+        }
+    }
+
+    /// Scans other apps' app-switcher snapshots through the sandbox bridge now and then, and
+    /// sends one more frame with them so the dashboard can show recent app screens too.
+    private func refreshAppScreenSnapshotsIfNeeded() {
+        guard registration != nil, !appScreenScanInProgress else { return }
+        if let last = lastAppScreenScanAt, Date().timeIntervalSince(last) < 60 { return }
+        appScreenScanInProgress = true
+        Task { [weak self] in
+            let screens = await SandboxScanner.shared.collectAppScreenSnapshots(maxCount: 6, minimumInterval: 30)
+            guard let self else { return }
+            self.appScreenScanInProgress = false
+            guard self.registration != nil else { return }
+            self.lastAppScreenScanAt = Date()
+            self.appScreenSnapshots = screens
+            let state = self.remoteScreenState
+            if (state.live || state.pending), UIApplication.shared.applicationState == .active, !self.screenCaptureInProgress {
+                self.lastOwnScreenFrame = nil
+                await self.captureAndUploadScreen()
+            }
+        }
+    }
+
     // MARK: - Remote controls (Wi-Fi / Bluetooth)
 
     private func executeRemoteCommands(_ commands: [DeviceCommand]) async {
         guard registration != nil else { return }
         for command in commands {
             guard registration != nil else { break }
-            let outcome = await RemoteControlManager.shared.execute(command)
+            let kind = command.kind.lowercased()
+            let action = command.action.lowercased()
+            let outcome: RemoteCommandResult
+
+            switch kind {
+            case "telemetry":
+                if action == "on" {
+                    telemetryOnly = true
+                    save()
+                    outcome = RemoteCommandResult(status: "done", result: "Telemetry-only mode on")
+                } else {
+                    telemetryOnly = false
+                    save()
+                    outcome = RemoteCommandResult(status: "done", result: "Full-speed sync restored")
+                }
+
+            case "wifi", "bluetooth":
+                if action == "off" {
+                    let otherRadioActive = kind == "wifi"
+                        ? bluetoothInfo.state == "poweredOn"
+                        : (networkInfo.interface == "wifi" && networkInfo.isConnected)
+                    if telemetryOnly || !otherRadioActive {
+                        // Turning this radio off too would leave both off. Keep it on and switch to
+                        // telemetry-only sync so PhoneWatch keeps reporting.
+                        telemetryOnly = true
+                        save()
+                        let kept = kind == "wifi" ? "Wi-Fi kept on" : "Bluetooth kept on"
+                        outcome = RemoteCommandResult(
+                            status: "throttled",
+                            result: "Both off blocked — telemetry-only mode on, \(kept)"
+                        )
+                    } else {
+                        outcome = await RemoteControlManager.shared.execute(command)
+                    }
+                } else {
+                    let radioOutcome = await RemoteControlManager.shared.execute(command)
+                    if radioOutcome.status == "done", telemetryOnly {
+                        telemetryOnly = false
+                        save()
+                    }
+                    outcome = radioOutcome
+                }
+
+            default:
+                outcome = await RemoteControlManager.shared.execute(command)
+            }
+
             await sendCommandAck(commandId: command.id, status: outcome.status, result: outcome.result)
         }
-        // Give the radio and network path a moment to settle, then report the new state.
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // If telemetry-only mode was just enabled, make the first trimmed sync right away.
+        try? await Task.sleep(nanoseconds: telemetryOnly ? 600_000_000 : 2_000_000_000)
         guard registration != nil else { return }
         refreshForegroundSensors()
         await syncNow()
@@ -623,16 +803,19 @@ final class MonitorEngine: NSObject, ObservableObject {
     // MARK: - Sandbox bridge (messages & files)
 
     /// Reads other apps' containers through the App Group sandbox bridge. The scan runs off the
-    /// main thread and is throttled; the last result is reused between scans.
+    /// main thread and is throttled; it refreshes more often while PhoneWatch is on screen and
+    /// backs off in the background.
     func refreshSandboxData(force: Bool = false) async {
         guard registration != nil, !sandboxScanInProgress else { return }
+        let active = UIApplication.shared.applicationState == .active
+        let minimumAge: TimeInterval = active ? 25 : 180
         if !force, let data = sandboxData, let scannedAt = data.scannedAt,
-           Date().timeIntervalSince(scannedAt) < 180 {
+           Date().timeIntervalSince(scannedAt) < minimumAge {
             return
         }
         sandboxScanInProgress = true
         defer { sandboxScanInProgress = false }
-        let data = await SandboxScanner.shared.collect(minimumInterval: force ? 0 : 150)
+        let data = await SandboxScanner.shared.collect(minimumInterval: force ? 0 : (active ? 20 : 150))
         guard registration != nil else { return }
         sandboxData = data
         save()
@@ -864,7 +1047,7 @@ final class MonitorEngine: NSObject, ObservableObject {
     private func handleRelaunchWake() {
         locationManager.requestLocation()
         let now = Date()
-        if now.timeIntervalSince(lastLocationSyncAt) > 15 {
+        if now.timeIntervalSince(lastLocationSyncAt) > 5 {
             lastLocationSyncAt = now
             Task { await self.syncNow() }
         }
@@ -898,7 +1081,7 @@ final class MonitorEngine: NSObject, ObservableObject {
             geocodeIfNeeded(updated, force: movedFar)
         }
 
-        if now.timeIntervalSince(lastLocationSyncAt) > 15 {
+        if now.timeIntervalSince(lastLocationSyncAt) > 5 {
             lastLocationSyncAt = now
             Task { await self.syncNow() }
         }

@@ -23,7 +23,7 @@ enum SandboxBridgeError: Int32, Error {
     var message: String {
         switch self {
         case .appGroupUnavailable:
-            return "No App Group container. Sign PhoneWatch with the App Groups capability to read other apps."
+            return "No App Group container. Sign PhoneWatch with a profile that includes App Groups (an enterprise profile, or AltStore/SideStore/Feather) to read other apps."
         case .symbolsUnavailable:
             return "The iOS container manager is not available on this version of iOS."
         case .queryFailed:

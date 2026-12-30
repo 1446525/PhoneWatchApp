@@ -212,7 +212,7 @@ struct ViewerDashboardView: View {
         await app.refreshViewer(silent: true)
         while !Task.isCancelled {
             do {
-                try await Task.sleep(nanoseconds: 20_000_000_000)
+                try await Task.sleep(nanoseconds: 5_000_000_000)
             } catch {
                 break
             }
@@ -226,6 +226,7 @@ struct ViewerDashboardView: View {
         await app.refreshViewer(silent: false)
         if !app.isDemo {
             await app.loadViewerPhotos(force: true)
+            await app.refreshViewerScreen()
         }
     }
 
@@ -302,6 +303,8 @@ private struct WaitingForSyncView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(Color.pwSecondary)
                     .lineSpacing(2.5)
+
+                ViewerAlertsCard(payload: payload)
 
                 VStack(spacing: 14) {
                     Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")

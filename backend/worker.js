@@ -1,4 +1,5 @@
 import { SITE_HTML } from "./site.js";
+import { evaluateAlertConditions } from "./alert-policy.mjs";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -19,15 +20,22 @@ const MAX_APP_SCREEN_TOTAL_CHARS = 950_000;
 const SCREEN_LIVE_TTL_MS = 60_000;
 const IMAGE_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$/;
 
-function json(data, status = 200) {
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       ...CORS_HEADERS,
+      ...extraHeaders,
     },
   });
+}
+
+function redirect(location, cookies = []) {
+  const headers = new Headers({ Location: location, "Cache-Control": "no-store" });
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(null, { status: 302, headers });
 }
 
 function html(body, status = 200, extraHeaders = {}) {
@@ -112,7 +120,7 @@ function screenState(row, nowMs = Date.now()) {
   const live = !!(row && row.screen_live) && Number.isFinite(liveUntilMs) && liveUntilMs > nowMs;
   const requestedAt = row && row.screen_requested_at ? String(row.screen_requested_at) : null;
   const ackAt = row && row.screen_ack_at ? String(row.screen_ack_at) : null;
-  const pending = !!requestedAt && (!ackAt || ackAt < requestedAt);
+  const pending = !!requestedAt && (!ackAt || ackAt < requestedAt) && (nowMs - Date.parse(requestedAt) < 45_000);
   return { live, requestedAt, ackAt, pending };
 }
 
@@ -264,10 +272,11 @@ async function pushSnapshot(request, env, deviceId) {
     .run();
 
   const row = await env.DB.prepare(
-    "SELECT perma_connect, wake_requested_at, wake_ack_at, blocked_domains_json, screen_live, screen_live_until, screen_requested_at, screen_ack_at FROM devices WHERE id = ?"
+    "SELECT id, snapshot_json, last_seen_at, perma_connect, wake_requested_at, wake_ack_at, blocked_domains_json, screen_live, screen_live_until, screen_requested_at, screen_ack_at FROM devices WHERE id = ?"
   )
     .bind(deviceId)
     .first();
+  await loadAlertSummary(env, row, now);
   const commands = await deliverPendingCommands(env, deviceId, now);
   return json({
     ok: true,
@@ -417,6 +426,7 @@ async function viewDevice(env, rawCode) {
     blockedDomains: parseBlockedDomains(row.blocked_domains_json),
     screenState: screenState(row),
     commands: await recentCommands(env, row.id),
+    alerts: await loadAlertSummary(env, row),
   });
 }
 
@@ -427,7 +437,7 @@ async function queueCommand(request, env, rawCode) {
   if (parsed.error) return json({ error: parsed.error }, parsed.status);
   const kind = cleanText(parsed.value.kind, 20, "").toLowerCase();
   const action = cleanText(parsed.value.action, 10, "").toLowerCase();
-  if (!["wifi", "bluetooth"].includes(kind)) return json({ error: "Unknown control" }, 400);
+  if (!["wifi", "bluetooth", "telemetry"].includes(kind)) return json({ error: "Unknown control" }, 400);
   if (!["on", "off"].includes(action)) return json({ error: "Expected on or off" }, 400);
 
   const deviceId = found.row.id;
@@ -466,7 +476,7 @@ async function acknowledgeCommand(request, env, deviceId) {
   const status = cleanText(parsed.value.status, 20, "done").toLowerCase();
   const resultText = cleanText(parsed.value.result, 240, null);
   if (!id) return json({ error: "Missing command id" }, 400);
-  if (!["done", "failed", "fallback"].includes(status)) return json({ error: "Invalid command status" }, 400);
+  if (!["done", "failed", "fallback", "throttled"].includes(status)) return json({ error: "Invalid command status" }, 400);
 
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -683,19 +693,619 @@ async function setScreenState(request, env, rawCode) {
   });
 }
 
+const DEFAULT_ALERT_SETTINGS = Object.freeze({ batteryThreshold: 20, staleMinutes: 30 });
+let alertTablesReady = false;
+
+async function ensureAlertTables(env) {
+  if (alertTablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS alert_settings (device_id TEXT PRIMARY KEY, battery_threshold INTEGER NOT NULL DEFAULT 20, stale_minutes INTEGER NOT NULL DEFAULT 30, updated_at TEXT NOT NULL)"
+    ),
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS device_alerts (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, type TEXT NOT NULL, value INTEGER, threshold INTEGER, occurred_at TEXT NOT NULL, resolved_at TEXT)"
+    ),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_device_alerts_device ON device_alerts (device_id, occurred_at DESC)"),
+  ]);
+  alertTablesReady = true;
+}
+
+async function readAlertSettings(env, deviceId) {
+  await ensureAlertTables(env);
+  const row = await env.DB.prepare(
+    "SELECT battery_threshold, stale_minutes FROM alert_settings WHERE device_id = ?"
+  )
+    .bind(deviceId)
+    .first();
+  return row
+    ? { batteryThreshold: Number(row.battery_threshold), staleMinutes: Number(row.stale_minutes) }
+    : { ...DEFAULT_ALERT_SETTINGS };
+}
+
+async function writeAlertSettings(env, deviceId, settings) {
+  await ensureAlertTables(env);
+  await env.DB.prepare(
+    "INSERT INTO alert_settings (device_id, battery_threshold, stale_minutes, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(device_id) DO UPDATE SET battery_threshold = excluded.battery_threshold, stale_minutes = excluded.stale_minutes, updated_at = excluded.updated_at"
+  )
+    .bind(deviceId, settings.batteryThreshold, settings.staleMinutes, new Date().toISOString())
+    .run();
+}
+
+async function setAlertActive(env, deviceId, type, active, value, threshold, now) {
+  if (active) {
+    await env.DB.prepare(
+      "INSERT INTO device_alerts (id, device_id, type, value, threshold, occurred_at) " +
+      "SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM device_alerts WHERE device_id = ? AND type = ? AND resolved_at IS NULL)"
+    )
+      .bind(randomHex(12), deviceId, type, value, threshold, now, deviceId, type)
+      .run();
+  } else {
+    await env.DB.prepare(
+      "UPDATE device_alerts SET resolved_at = ? WHERE device_id = ? AND type = ? AND resolved_at IS NULL"
+    )
+      .bind(now, deviceId, type)
+      .run();
+  }
+}
+
+async function loadAlertSummary(env, row, now = new Date().toISOString()) {
+  const settings = await readAlertSettings(env, row.id);
+  let snapshot = null;
+  try {
+    snapshot = row.snapshot_json ? JSON.parse(row.snapshot_json) : null;
+  } catch {
+    snapshot = null;
+  }
+  const conditions = evaluateAlertConditions(snapshot, row.last_seen_at, settings, Date.parse(now));
+  await setAlertActive(env, row.id, "battery_low", conditions.batteryLow, conditions.batteryPercent, settings.batteryThreshold, now);
+  await setAlertActive(env, row.id, "sync_stale", conditions.staleSync, null, settings.staleMinutes, now);
+
+  const result = await env.DB.prepare(
+    "SELECT id, type, value, threshold, occurred_at, resolved_at FROM device_alerts WHERE device_id = ? ORDER BY occurred_at DESC LIMIT 20"
+  )
+    .bind(row.id)
+    .all();
+  const history = (result.results || []).map((alert) => ({
+    id: alert.id,
+    type: alert.type,
+    value: alert.value,
+    threshold: alert.threshold,
+    occurredAt: alert.occurred_at,
+    resolvedAt: alert.resolved_at,
+  }));
+  return { settings, history };
+}
+
+async function getViewerAlertSettings(env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  return json({ alerts: await loadAlertSummary(env, found.row) });
+}
+
+async function updateViewerAlertSettings(request, env, rawCode) {
+  const found = await deviceByCode(env, rawCode);
+  if (found.error) return found.error;
+  const parsed = await readJson(request, 4_000);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  const batteryThreshold = Number(parsed.value.batteryThreshold);
+  const staleMinutes = Number(parsed.value.staleMinutes);
+  if (!Number.isInteger(batteryThreshold) || batteryThreshold < 1 || batteryThreshold > 100) {
+    return json({ error: "Battery threshold must be between 1 and 100 percent." }, 400);
+  }
+  if (!Number.isInteger(staleMinutes) || staleMinutes < 1 || staleMinutes > 1_440) {
+    return json({ error: "Sync threshold must be between 1 and 1,440 minutes." }, 400);
+  }
+
+  const settings = { batteryThreshold, staleMinutes };
+  await writeAlertSettings(env, found.row.id, settings);
+  return json({ ok: true, alerts: await loadAlertSummary(env, found.row) });
+}
+
 async function stopDevice(env, rawCode) {
   const found = await deviceByCode(env, rawCode);
   if (found.error) return found.error;
   const deviceId = found.row.id;
+  await ensureAlertTables(env);
 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM device_photos WHERE device_id = ?").bind(deviceId),
     env.DB.prepare("DELETE FROM device_screens WHERE device_id = ?").bind(deviceId),
     env.DB.prepare("DELETE FROM device_commands WHERE device_id = ?").bind(deviceId),
+    env.DB.prepare("DELETE FROM device_alerts WHERE device_id = ?").bind(deviceId),
+    env.DB.prepare("DELETE FROM alert_settings WHERE device_id = ?").bind(deviceId),
     env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(deviceId),
   ]);
 
   return json({ ok: true, stoppedAt: new Date().toISOString() });
+}
+
+// MARK: - Sign-in (Google / Apple OAuth)
+
+const AUTH_COOKIE = "pw_session";
+const AUTH_STATE_COOKIE = "pw_oauth_state";
+const AUTH_SESSION_SECONDS = 30 * 24 * 60 * 60;
+
+let authTablesReady = false;
+
+async function ensureAuthTables(env) {
+  if (authTablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS auth_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    ),
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS auth_users (provider TEXT NOT NULL, sub TEXT NOT NULL, profile_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (provider, sub))"
+    ),
+  ]);
+  authTablesReady = true;
+}
+
+async function readAuthSettings(env) {
+  await ensureAuthTables(env);
+  const result = await env.DB.prepare("SELECT key, value FROM auth_settings").all();
+  const settings = {};
+  for (const row of result.results || []) settings[row.key] = row.value;
+  return settings;
+}
+
+async function writeAuthSetting(env, key, value) {
+  await ensureAuthTables(env);
+  if (value === null || value === undefined || value === "") {
+    await env.DB.prepare("DELETE FROM auth_settings WHERE key = ?").bind(key).run();
+    return;
+  }
+  await env.DB.prepare(
+    "INSERT INTO auth_settings (key, value, updated_at) VALUES (?, ?, ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+  )
+    .bind(key, String(value), new Date().toISOString())
+    .run();
+}
+
+async function sessionSecret(env) {
+  const settings = await readAuthSettings(env);
+  if (settings.session_secret && settings.session_secret.length >= 32) return settings.session_secret;
+  const secret = randomHex(32);
+  await writeAuthSetting(env, "session_secret", secret);
+  return secret;
+}
+
+function base64UrlBytes(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlText(text) {
+  return base64UrlBytes(new TextEncoder().encode(text));
+}
+
+function bytesFromBase64Url(value) {
+  let b64 = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function textFromBase64Url(value) {
+  return new TextDecoder().decode(bytesFromBase64Url(value));
+}
+
+function bytesFromBase64(value) {
+  const binary = atob(String(value || "").replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function hmacSha256(secret, text) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text));
+  return base64UrlBytes(new Uint8Array(signature));
+}
+
+const jwksCache = new Map();
+
+async function fetchJwks(url, cacheKey, force = false) {
+  const cached = jwksCache.get(cacheKey);
+  if (!force && cached && cached.expires > Date.now()) return cached.keys;
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("Could not fetch the sign-in keys");
+  const data = await response.json();
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  jwksCache.set(cacheKey, { keys, expires: Date.now() + 3600 * 1000 });
+  return keys;
+}
+
+async function verifyOidcToken(token, options) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) throw new Error("Invalid sign-in token");
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(textFromBase64Url(parts[0]));
+    payload = JSON.parse(textFromBase64Url(parts[1]));
+  } catch {
+    throw new Error("Invalid sign-in token");
+  }
+  if (header.alg !== "RS256") throw new Error("Unsupported sign-in token algorithm");
+  const now = Math.floor(Date.now() / 1000);
+  if (!payload.exp || Number(payload.exp) < now - 120) throw new Error("Sign-in token expired");
+  const issuers = Array.isArray(options.issuers) ? options.issuers : [options.issuers];
+  if (!issuers.includes(payload.iss)) throw new Error("Unexpected sign-in issuer");
+  const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!audiences.includes(options.clientId)) throw new Error("Sign-in token is for another app");
+
+  let keys = await fetchJwks(options.jwksUrl, options.cacheKey, false);
+  let jwk = header.kid ? keys.find((key) => key.kid === header.kid) : keys[0];
+  if (!jwk) {
+    keys = await fetchJwks(options.jwksUrl, options.cacheKey, true);
+    jwk = header.kid ? keys.find((key) => key.kid === header.kid) : keys[0];
+  }
+  if (!jwk) throw new Error("Sign-in signing key not found");
+
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: "RS256", ext: true },
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  const signingInput = new TextEncoder().encode(parts[0] + "." + parts[1]);
+  const verified = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    bytesFromBase64Url(parts[2]),
+    signingInput
+  );
+  if (!verified) throw new Error("Sign-in token signature didn't verify");
+  return payload;
+}
+
+function sanitizeUser(raw) {
+  return {
+    provider: raw.provider === "apple" ? "apple" : "google",
+    sub: String(raw.sub || ""),
+    email: String(raw.email || ""),
+    email_verified: raw.email_verified === true,
+    name: String(raw.name || ""),
+    given_name: String(raw.given_name || ""),
+    family_name: String(raw.family_name || ""),
+    picture: String(raw.picture || ""),
+    locale: String(raw.locale || ""),
+    hd: String(raw.hd || ""),
+    private_email: raw.private_email === true,
+  };
+}
+
+async function rememberUser(env, user) {
+  await ensureAuthTables(env);
+  let profile = sanitizeUser(user);
+  try {
+    const existing = await env.DB.prepare("SELECT profile_json FROM auth_users WHERE provider = ? AND sub = ?")
+      .bind(profile.provider, profile.sub)
+      .first();
+    if (existing && existing.profile_json) {
+      const old = sanitizeUser(JSON.parse(existing.profile_json) || {});
+      profile = {
+        ...profile,
+        name: profile.name || old.name,
+        given_name: profile.given_name || old.given_name,
+        family_name: profile.family_name || old.family_name,
+        picture: profile.picture || old.picture,
+      };
+    }
+  } catch {
+    // A profile merge failure must not block sign-in.
+  }
+  await env.DB.prepare(
+    "INSERT INTO auth_users (provider, sub, profile_json, updated_at) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(provider, sub) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at"
+  )
+    .bind(profile.provider, profile.sub, JSON.stringify(profile), new Date().toISOString())
+    .run();
+  return profile;
+}
+
+async function createSessionCookie(env, user) {
+  const secret = await sessionSecret(env);
+  const now = Math.floor(Date.now() / 1000);
+  const body = base64UrlText(JSON.stringify({ ...user, iat: now, exp: now + AUTH_SESSION_SECONDS }));
+  const signature = await hmacSha256(secret, body);
+  return AUTH_COOKIE + "=" + body + "." + signature + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + AUTH_SESSION_SECONDS;
+}
+
+function clearCookieHeader(name) {
+  return name + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+}
+
+function clearOAuthStateCookie() {
+  return AUTH_STATE_COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0";
+}
+
+function cookieValue(request, name) {
+  const header = request.headers.get("Cookie") || "";
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    if (part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return null;
+}
+
+async function sessionUser(request, env) {
+  const raw = cookieValue(request, AUTH_COOKIE);
+  if (!raw) return null;
+  const dot = raw.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const body = raw.slice(0, dot);
+  const signature = raw.slice(dot + 1);
+  const expected = await hmacSha256(await sessionSecret(env), body);
+  if (!safeEqual(signature, expected)) return null;
+  try {
+    const payload = JSON.parse(textFromBase64Url(body));
+    if (!payload || !payload.exp || Number(payload.exp) * 1000 < Date.now()) return null;
+    return sanitizeUser(payload);
+  } catch {
+    return null;
+  }
+}
+
+async function getAuthConfig(env) {
+  const settings = await readAuthSettings(env);
+  const googleClientId = settings.google_client_id || "";
+  const appleReady = !!(
+    settings.apple_client_id &&
+    settings.apple_team_id &&
+    settings.apple_key_id &&
+    settings.apple_private_key
+  );
+  return json({
+    google: { enabled: !!googleClientId, clientId: googleClientId || null },
+    apple: { enabled: appleReady, clientId: settings.apple_client_id || null },
+  });
+}
+
+async function authMe(request, env) {
+  const user = await sessionUser(request, env);
+  return json({ user: user || null });
+}
+
+function authLogout() {
+  return json({ ok: true }, 200, { "Set-Cookie": clearCookieHeader(AUTH_COOKIE) });
+}
+
+async function updateAuthSettings(request, env) {
+  const parsed = await readJson(request, 40_000);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+
+  if (body.googleClientId !== undefined) {
+    const value = String(body.googleClientId || "").trim();
+    if (value) {
+      if (!/^[A-Za-z0-9._-]{8,200}$/.test(value) || /\s/.test(value)) {
+        return json({ error: "That doesn't look like a Google OAuth Client ID." }, 400);
+      }
+      await writeAuthSetting(env, "google_client_id", value);
+    } else {
+      await writeAuthSetting(env, "google_client_id", "");
+    }
+  }
+
+  if (body.apple && typeof body.apple === "object") {
+    const fields = {
+      clientId: "apple_client_id",
+      teamId: "apple_team_id",
+      keyId: "apple_key_id",
+      privateKey: "apple_private_key",
+    };
+    for (const [name, key] of Object.entries(fields)) {
+      if (body.apple[name] === undefined) continue;
+      let value = String(body.apple[name] || "").trim();
+      if (name === "privateKey") {
+        value = value.replace(/\r/g, "").trim();
+        if (value && !value.includes("BEGIN PRIVATE KEY")) {
+          return json({ error: "Paste the full .p8 key, including BEGIN PRIVATE KEY." }, 400);
+        }
+        if (value.length > 6000) return json({ error: "The Apple private key is too long." }, 400);
+      } else if (value.length > 200 || /\s/.test(value)) {
+        return json({ error: "Apple sign-in fields can't contain spaces." }, 400);
+      }
+      await writeAuthSetting(env, key, value);
+    }
+  }
+
+  if (body.clearApple === true) {
+    for (const key of ["apple_client_id", "apple_team_id", "apple_key_id", "apple_private_key"]) {
+      await writeAuthSetting(env, key, "");
+    }
+  }
+
+  return await getAuthConfig(env);
+}
+
+async function googleSignIn(request, env) {
+  const parsed = await readJson(request, 16_000);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  const credential = cleanText(parsed.value.credential, 8000, null);
+  if (!credential) return json({ error: "Missing Google credential" }, 400);
+
+  const settings = await readAuthSettings(env);
+  const clientId = settings.google_client_id;
+  if (!clientId) return json({ error: "Google sign-in isn't set up yet." }, 400);
+
+  let payload;
+  try {
+    payload = await verifyOidcToken(credential, {
+      clientId,
+      issuers: ["accounts.google.com", "https://accounts.google.com"],
+      jwksUrl: "https://www.googleapis.com/oauth2/v3/certs",
+      cacheKey: "google",
+    });
+  } catch (error) {
+    return json({ error: (error && error.message) || "Google sign-in failed." }, 401);
+  }
+  if (!payload.sub) return json({ error: "Google didn't return an account id." }, 400);
+
+  const user = await rememberUser(env, {
+    provider: "google",
+    sub: payload.sub,
+    email: payload.email || "",
+    email_verified: payload.email_verified === true || payload.email_verified === "true",
+    name: payload.name || "",
+    given_name: payload.given_name || "",
+    family_name: payload.family_name || "",
+    picture: payload.picture || "",
+    locale: payload.locale || "",
+    hd: payload.hd || "",
+  });
+
+  return json({ ok: true, user }, 200, { "Set-Cookie": await createSessionCookie(env, user) });
+}
+
+async function appleClientSecret(settings) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: "ES256", kid: settings.apple_key_id, typ: "JWT" };
+  const payload = {
+    iss: settings.apple_team_id,
+    iat: now,
+    exp: now + 300,
+    aud: "https://appleid.apple.com",
+    sub: settings.apple_client_id,
+  };
+  const signingInput = base64UrlText(JSON.stringify(header)) + "." + base64UrlText(JSON.stringify(payload));
+  const pem = String(settings.apple_private_key || "").replace(/\\n/g, "\n");
+  const body = pem
+    .replace(/-----BEGIN [^-]+-----/g, "")
+    .replace(/-----END [^-]+-----/g, "")
+    .replace(/\s+/g, "");
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    bytesFromBase64(body),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(signingInput));
+  return signingInput + "." + base64UrlBytes(new Uint8Array(signature));
+}
+
+async function appleStart(request, env) {
+  const settings = await readAuthSettings(env);
+  const url = new URL(request.url);
+  const ready = !!(
+    settings.apple_client_id &&
+    settings.apple_team_id &&
+    settings.apple_key_id &&
+    settings.apple_private_key
+  );
+  if (!ready) return redirect(url.origin + "/?auth_error=apple_setup");
+
+  const state = randomHex(16);
+  const redirectUri = url.origin + "/v1/auth/apple/callback";
+  const authorize = new URL("https://appleid.apple.com/auth/authorize");
+  authorize.searchParams.set("response_type", "code");
+  authorize.searchParams.set("client_id", settings.apple_client_id);
+  authorize.searchParams.set("redirect_uri", redirectUri);
+  authorize.searchParams.set("scope", "name email");
+  authorize.searchParams.set("response_mode", "form_post");
+  authorize.searchParams.set("state", state);
+  return redirect(authorize.toString(), [
+    AUTH_STATE_COOKIE + "=" + state + "; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=600",
+  ]);
+}
+
+async function appleCallback(request, env) {
+  const url = new URL(request.url);
+  const form = new URLSearchParams(await request.text());
+  const code = form.get("code");
+  const state = form.get("state");
+  const stateCookie = cookieValue(request, AUTH_STATE_COOKIE);
+  if (!state || !stateCookie || !safeEqual(state, stateCookie)) {
+    return redirect(url.origin + "/?auth_error=apple_state", [clearOAuthStateCookie()]);
+  }
+  if (!code) {
+    return redirect(url.origin + "/?auth_error=apple_denied", [clearOAuthStateCookie()]);
+  }
+
+  const settings = await readAuthSettings(env);
+  const clientId = settings.apple_client_id;
+  if (
+    !clientId ||
+    !settings.apple_team_id ||
+    !settings.apple_key_id ||
+    !settings.apple_private_key
+  ) {
+    return redirect(url.origin + "/?auth_error=apple_setup", [clearOAuthStateCookie()]);
+  }
+
+  try {
+    const redirectUri = url.origin + "/v1/auth/apple/callback";
+    const clientSecret = await appleClientSecret(settings);
+    const tokenResponse = await fetch("https://appleid.apple.com/auth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: redirectUri,
+      }).toString(),
+    });
+    const tokenData = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenData.id_token) throw new Error("Apple token exchange failed");
+
+    const payload = await verifyOidcToken(tokenData.id_token, {
+      clientId,
+      issuers: ["https://appleid.apple.com"],
+      jwksUrl: "https://appleid.apple.com/auth/keys",
+      cacheKey: "apple",
+    });
+
+    let given = "";
+    let family = "";
+    const userField = form.get("user");
+    if (userField) {
+      try {
+        const parsedUser = JSON.parse(userField);
+        given = String((parsedUser && parsedUser.name && parsedUser.name.firstName) || "");
+        family = String((parsedUser && parsedUser.name && parsedUser.name.lastName) || "");
+      } catch {
+        // Apple only sends the name on the first authorization.
+      }
+    }
+
+    const user = await rememberUser(env, {
+      provider: "apple",
+      sub: payload.sub,
+      email: payload.email || "",
+      email_verified: payload.email_verified === true || payload.email_verified === "true",
+      name: [given, family].filter(Boolean).join(" "),
+      given_name: given,
+      family_name: family,
+      picture: "",
+      locale: "",
+      hd: "",
+      private_email: payload.is_private_email === true || payload.is_private_email === "true",
+    });
+
+    return redirect(url.origin + "/?auth=apple", [
+      await createSessionCookie(env, user),
+      clearOAuthStateCookie(),
+    ]);
+  } catch {
+    return redirect(url.origin + "/?auth_error=apple", [clearOAuthStateCookie()]);
+  }
 }
 
 export default {
@@ -716,8 +1326,24 @@ export default {
         return json({ ok: true, service: "phonewatch-api", time: new Date().toISOString() });
       }
 
+      if (path === "/v1/auth/config" && request.method === "GET") return await getAuthConfig(env);
+      if (path === "/v1/auth/me" && request.method === "GET") return await authMe(request, env);
+      if (path === "/v1/auth/google" && request.method === "POST") return await googleSignIn(request, env);
+      if (path === "/v1/auth/logout" && request.method === "POST") return authLogout();
+      if (path === "/v1/auth/settings" && request.method === "POST") return await updateAuthSettings(request, env);
+      if (path === "/v1/auth/apple/start" && request.method === "GET") return await appleStart(request, env);
+      if (path === "/v1/auth/apple/callback" && request.method === "POST") return await appleCallback(request, env);
+
       if (request.method === "POST" && path === "/v1/devices") {
         return await createDevice(request, env);
+      }
+
+      const alertsMatch = path.match(/^\/v1\/view\/([^/]+)\/alerts$/);
+      if (alertsMatch && request.method === "GET") {
+        return await getViewerAlertSettings(env, alertsMatch[1]);
+      }
+      if (alertsMatch && request.method === "POST") {
+        return await updateViewerAlertSettings(request, env, alertsMatch[1]);
       }
 
       const snapshotMatch = path.match(/^\/v1\/devices\/([a-f0-9]{24})\/snapshot$/);

@@ -47,6 +47,7 @@ struct PushSnapshotResult {
     let woke: Bool
     let blockedDomains: [String]?
     let commands: [DeviceCommand]
+    let screenState: RemoteScreenState?
 }
 
 private struct PushSnapshotResponse: Decodable {
@@ -55,6 +56,7 @@ private struct PushSnapshotResponse: Decodable {
     let connection: ConnectionState?
     let blockedDomains: [String]?
     let commands: [DeviceCommand]?
+    let screenState: RemoteScreenState?
 }
 
 private struct ConnectionResponse: Decodable {
@@ -64,6 +66,20 @@ private struct ConnectionResponse: Decodable {
 
 private struct BlockedDomainsResponse: Decodable {
     let blockedDomains: [String]?
+}
+
+private struct ScreenStateResponse: Decodable {
+    let ok: Bool?
+    let screenState: RemoteScreenState?
+}
+
+private struct ViewerAlertSettingsResponse: Decodable {
+    let alerts: ViewerAlerts?
+}
+
+private struct RemoteScreenResponse: Decodable {
+    let screen: ScreenFrame?
+    let screenState: RemoteScreenState?
 }
 
 struct APIClient {
@@ -131,7 +147,8 @@ struct APIClient {
             connection: decoded?.connection,
             woke: decoded?.woke ?? false,
             blockedDomains: decoded?.blockedDomains,
-            commands: decoded?.commands ?? []
+            commands: decoded?.commands ?? [],
+            screenState: decoded?.screenState
         )
     }
 
@@ -234,6 +251,87 @@ struct APIClient {
         } catch {
             throw APIError.invalidResponse
         }
+    }
+
+    func updateViewerAlertSettings(code rawCode: String, settings: AlertSettings) async throws -> ViewerAlerts {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/alerts"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(settings)
+        let data = try await send(request)
+        guard let alerts = try? APIJSON.decoder().decode(ViewerAlertSettingsResponse.self, from: data).alerts else {
+            throw APIError.invalidResponse
+        }
+        return alerts
+    }
+
+    // MARK: - Remote screen
+
+    func fetchDeviceScreenState(deviceId: String, secret: String) async throws -> RemoteScreenState {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/screen"))
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        let data = try await send(request, treatNotFoundAsStopped: true)
+        let decoded = try? APIJSON.decoder().decode(ScreenStateResponse.self, from: data)
+        return decoded?.screenState ?? RemoteScreenState()
+    }
+
+    @discardableResult
+    func uploadScreen(deviceId: String, secret: String, screen: ScreenUploadItem) async throws -> RemoteScreenState? {
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/devices/\(deviceId)/screen"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try APIJSON.encoder().encode(screen)
+        let data = try await send(request, treatNotFoundAsStopped: true)
+        let decoded = try? APIJSON.decoder().decode(ScreenStateResponse.self, from: data)
+        return decoded?.screenState
+    }
+
+    func fetchScreen(code rawCode: String) async throws -> RemoteScreenPayload {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/screen"))
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await send(request)
+        do {
+            let decoded = try APIJSON.decoder().decode(RemoteScreenResponse.self, from: data)
+            return RemoteScreenPayload(
+                screen: decoded.screen,
+                screenState: decoded.screenState ?? RemoteScreenState()
+            )
+        } catch {
+            throw APIError.invalidResponse
+        }
+    }
+
+    @discardableResult
+    func setScreenState(
+        code rawCode: String,
+        live: Bool? = nil,
+        capture: Bool = false,
+        keepalive: Bool = false
+    ) async throws -> RemoteScreenState {
+        let code = Self.normalizeCode(rawCode)
+        guard code.count == 8 else { throw APIError.invalidCode }
+        var body: [String: Any] = [:]
+        if let live { body["live"] = live }
+        if capture { body["capture"] = true }
+        if keepalive { body["keepalive"] = true }
+        var request = URLRequest(url: Self.baseURL.appendingPathComponent("v1/view/\(code)/screen"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(request)
+        let decoded = try? APIJSON.decoder().decode(ScreenStateResponse.self, from: data)
+        return decoded?.screenState ?? RemoteScreenState()
     }
 
     // MARK: - Transport

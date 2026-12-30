@@ -74,7 +74,7 @@ final class ScreenTimeProbe {
         }
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
             return unavailable(
-                "This build of PhoneWatch has no App Group container. Sign the IPA with the App Groups entitlement to probe Screen Time data.",
+                "This build of PhoneWatch has no App Group container. Sign it with a provisioning profile that includes App Groups (an enterprise In-House profile, or AltStore/SideStore/Feather) to probe Screen Time data.",
                 osVersion: osVersion
             )
         }

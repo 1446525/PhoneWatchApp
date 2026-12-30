@@ -108,7 +108,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
 .screen-apps-empty { min-height:110px; padding:10px; font-size:13px; }
 @media (max-width:960px) { .screen-layout { grid-template-columns:1fr; } .screen-frame { max-width:300px; } }
 @media (max-width:640px) { .screen-actions { width:100%; justify-content:flex-start; } .screen-actions .btn { flex:1; } }
-@media (max-width:640px) { .dns-form { flex-direction:column; } .dns-form .btn { width:100%; } }
+@media (max-width:640px) { .dns-form { flex-direction:column; } .dns-form input { flex:none; width:100%; } .dns-form .btn { width:100%; } }
 .rc-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:14px; }
 .rc-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 14px; border-radius:16px; background:var(--card2); border:1px solid var(--line); }
 .rc-label { display:block; font-size:14px; font-weight:650; color:var(--text); }
@@ -118,13 +118,71 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
 .rc-btn.active { background:var(--mint); color:var(--mintInk); border-color:transparent; }
 .rc-btn:disabled { opacity:.5; cursor:progress; }
 .rc-status { margin:14px 0 0; font-size:13px; color:var(--muted); line-height:1.5; }
-@media (max-width:640px) { .rc-grid { grid-template-columns:1fr; } .rc-row { padding:12px; } }
+.rc-telemetry { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; padding:12px 14px; border-radius:14px; background:rgba(59,130,246,.12); border:1px solid rgba(59,130,246,.3); color:#cfe1ff; font-size:13px; line-height:1.45; }
+.rc-telemetry strong { display:block; color:var(--text); font-size:13.5px; margin-bottom:2px; }
+.rc-telemetry .rc-btn { flex:none; }
+@media (max-width:640px) { .rc-grid { grid-template-columns:1fr; } .rc-row { padding:12px; } .rc-telemetry { align-items:flex-start; flex-direction:column; } }
+
+/* Sign-in (Google / Apple) */
+.auth-panel { margin-top:22px; max-width:600px; padding:16px 18px; border-radius:18px; border:1px solid var(--line); background:var(--card); }
+.auth-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.auth-title { margin:0; font-size:15px; font-weight:700; }
+.auth-hint { margin:8px 0 0; color:var(--muted); font-size:12.5px; line-height:1.5; }
+.auth-error { margin:8px 0 0; color:#ffd5da; font-size:12.5px; line-height:1.45; }
+.auth-provider { margin-top:14px; padding-top:14px; border-top:1px solid var(--line); }
+.auth-provider-title { font-size:11.5px; font-weight:750; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin-bottom:9px; }
+.auth-user { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.auth-avatar { width:46px; height:46px; border-radius:50%; object-fit:cover; border:1px solid var(--line2); background:var(--card2); flex:none; }
+.auth-avatar-mark { display:grid; place-items:center; font-size:19px; font-weight:800; color:var(--mint); }
+.auth-name { font-size:15.5px; font-weight:700; overflow-wrap:anywhere; }
+.auth-email { margin-top:2px; color:var(--muted); font-size:12.5px; overflow-wrap:anywhere; }
+.auth-facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:14px; }
+.auth-fact { padding:9px 11px; border-radius:12px; border:1px solid var(--line); background:var(--card2); min-width:0; }
+.auth-fact span { display:block; color:var(--muted2); font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+.auth-fact strong { display:block; margin-top:3px; font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.auth-setup { margin-top:10px; } .auth-setup summary { cursor:pointer; color:var(--mint); font-size:13px; font-weight:650; }
+.auth-form { display:flex; flex-direction:column; gap:7px; margin-top:10px; }
+.auth-form input, .auth-form textarea { width:100%; border-radius:12px; border:1px solid var(--line2); background:var(--card2); color:var(--text); padding:10px 12px; font:inherit; font-size:13px; }
+.auth-form textarea { min-height:86px; font-family:var(--mono); font-size:11.5px; }
+.auth-form input:focus, .auth-form textarea:focus { outline:none; border-color:var(--mint); }
+.auth-form .btn { align-self:flex-start; }
+.btn-apple { background:#fff; color:#000; min-height:40px; padding:0 16px; border-radius:12px; font-size:14px; font-weight:650; }
+.auth-chip { display:inline-flex; align-items:center; gap:7px; max-width:180px; padding:7px 11px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:#dbe7fb; font-size:12.5px; font-weight:650; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.auth-chip-dot { width:7px; height:7px; border-radius:50%; background:var(--mint); flex:none; }
+.google-button { min-height:40px; }
+@media (max-width:640px) { .auth-facts { grid-template-columns:1fr; } }
+.alert-banner { margin:0 0 16px; padding:13px 15px; border-radius:15px; border:1px solid var(--line); background:var(--card); display:flex; flex-direction:column; gap:10px; }
+.alert-banner.bad { border-color:rgba(255,93,108,.3); background:rgba(255,93,108,.1); }
+.alert-banner.warn { border-color:rgba(255,181,71,.3); background:rgba(255,181,71,.1); }
+.alert-banner-row { display:flex; align-items:flex-start; gap:11px; }
+.alert-banner-row .alert-mark { width:30px; height:30px; border-radius:10px; display:grid; place-items:center; flex:none; background:rgba(255,93,108,.16); color:#ffb8c0; font-size:14px; }
+.alert-banner.warn .alert-mark { background:rgba(255,181,71,.15); color:#ffddb0; }
+.alert-banner-row strong { display:block; color:var(--text); font-size:14px; }
+.alert-banner-row span { display:block; margin-top:2px; color:var(--muted); font-size:12.5px; line-height:1.45; }
+.alerts-layout { display:grid; grid-template-columns:minmax(240px,.85fr) minmax(0,1.15fr); gap:24px; }
+.alert-settings { display:flex; flex-direction:column; gap:12px; }
+.alert-field { display:flex; flex-direction:column; gap:6px; color:var(--muted); font-size:13px; }
+.alert-field input { width:100%; height:46px; border-radius:13px; border:1px solid var(--line2); background:var(--card2); color:var(--text); padding:0 12px; }
+.alert-field input:focus { outline:none; border-color:var(--mint); box-shadow:0 0 0 3px rgba(46,230,166,.1); }
+.alert-history-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; }
+.alert-history-head h3 { margin:0; font-size:14px; font-weight:700; }
+.alert-history-list { display:flex; flex-direction:column; }
+.alert-history-row { display:flex; align-items:flex-start; gap:10px; padding:11px 0; border-bottom:1px solid var(--line); }
+.alert-history-row:last-child { border-bottom:0; }
+.alert-history-row .alert-mark { width:30px; height:30px; flex:none; display:grid; place-items:center; border-radius:10px; color:#ffb8c0; background:rgba(255,93,108,.14); }
+.alert-history-row.sync .alert-mark { color:#ffddb0; background:rgba(255,181,71,.13); }
+.alert-history-main { min-width:0; flex:1; }
+.alert-history-main strong { display:block; font-size:13px; color:var(--text); }
+.alert-history-main span { display:block; margin-top:3px; color:var(--muted); font-size:12px; line-height:1.4; }
+.alert-history-state { flex:none; text-align:right; color:var(--muted2); font-size:11.5px; }
+.alert-settings-error { margin:0; color:#ffd5da; font-size:13px; line-height:1.45; }
+@media (max-width:720px) { .alerts-layout { grid-template-columns:1fr; gap:22px; } }
 </style>
 </head>
 <body>
 <header class="topbar">
   <a class="brand" href="/" aria-label="PhoneWatch home"><svg width="38" height="38" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 7l19 7v15c0 12-8 21-19 26-11-5-19-14-19-26V14z" fill="#2EE6A6"/><path d="M32 14l12 4.5V29c0 8-5 14-12 18-7-4-12-10-12-18V18.5z" fill="#3B82F6"/><rect x="25.5" y="21" width="13" height="21" rx="3.5" fill="#071226"/><path d="M23 32h4.4l2.1-5.4 3.2 10 2.2-4.6H40" fill="none" stroke="#2EE6A6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>PhoneWatch</span></a>
-  <div class="top-actions" id="topActions" hidden><span class="code-chip" id="codeChip"></span><button class="btn btn-ghost btn-small" id="refreshBtn" type="button">Refresh</button><button class="btn btn-ghost btn-small" id="changeBtn" type="button">Change code</button></div>
+  <div class="top-actions" id="topActions" hidden><span class="auth-chip" id="authChip" hidden></span><span class="code-chip" id="codeChip"></span><button class="btn btn-ghost btn-small" id="refreshBtn" type="button">Refresh</button><button class="btn btn-ghost btn-small" id="changeBtn" type="button">Change code</button><button class="btn btn-ghost btn-small" id="signInTopBtn" type="button" hidden>Sign in</button><button class="btn btn-ghost btn-small" id="signOutBtn" type="button" hidden>Sign out</button></div>
 </header>
 <main>
   <section id="landing" class="landing" aria-labelledby="landingTitle">
@@ -139,6 +197,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
         <p class="help">Open PhoneWatch on the monitored phone. Tap the menu button, enter the admin code, and copy the pairing code shown there.</p>
         <p class="form-error" id="pairError" role="alert" hidden></p>
       </form>
+      <div class="auth-panel" id="authPanel"><div id="authBody"></div></div>
       <ul class="feature-list"><li>Battery &amp; charging</li><li>Live location</li><li>Screen time</li><li>Websites visited</li><li>Remote screen view</li><li>Domain blocking</li><li>Messages, files &amp; apps</li><li>Browser history</li><li>Camera roll</li><li>Wi-Fi &amp; Bluetooth</li><li>Movement &amp; activity</li></ul>
     </div>
     <div class="preview" aria-hidden="true"><div class="phone-mock"><div class="mock-top"><span class="mock-pill"></span><span class="mock-live">LIVE</span></div><div class="mock-device">My iPhone</div><div class="mock-sub">iPhone 16 Pro · Synced just now</div><div class="mock-battery"><svg width="94" height="94" viewBox="0 0 120 120"><circle cx="60" cy="60" r="48" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="10"/><circle cx="60" cy="60" r="48" fill="none" stroke="#2EE6A6" stroke-width="10" stroke-linecap="round" stroke-dasharray="301.6" stroke-dashoffset="66" transform="rotate(-90 60 60)"/><text x="60" y="66" text-anchor="middle" font-size="24" font-weight="750" fill="#F4F8FF" font-family="-apple-system, sans-serif">78%</text></svg><div><div class="mock-batt-name">Battery</div><div class="mock-state">On battery · Healthy</div></div></div><div class="mock-stat"><div class="mock-stat-head"><span>Screen time today</span><strong>2h 14m</strong></div><div class="mock-bars"><i style="height:44%"></i><i style="height:62%"></i><i style="height:84%"></i><i style="height:100%"></i><i style="height:50%"></i><i style="height:34%"></i><i class="today" style="height:70%"></i></div></div><div class="mock-visits"><div class="mock-visit"><span class="mock-mark">G</span><div><strong>github.com</strong><small>5m ago</small></div></div><div class="mock-visit"><span class="mock-mark">W</span><div><strong>wikipedia.org</strong><small>22m ago</small></div></div><div class="mock-visit"><span class="mock-mark">A</span><div><strong>apple.com</strong><small>1h ago</small></div></div></div></div><div class="mock-chip chip-a"><span></span> Location shared</div><div class="mock-chip chip-b"><span></span> Camera roll · 12 photos</div></div>
@@ -146,7 +205,31 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
   <section id="dashboard" class="dashboard" hidden aria-live="polite">
     <div class="device-head"><div><div class="status-pill" id="statusPill">Connecting</div><h1 id="deviceName">PhoneWatch</h1><p id="deviceSub">Loading…</p></div><div><button class="btn btn-primary" id="refreshBtnMain" type="button">Refresh now</button></div></div>
     <div class="error-banner" id="errorBanner" hidden role="alert"></div>
+    <div class="alert-banner" id="alertBanner" hidden role="alert"></div>
     <div class="card waiting-card" id="waitingCard" hidden><h2>Paired and ready</h2><p id="waitingText">Waiting for the first sync.</p><button class="btn btn-primary" id="waitingRetry" type="button">Check again</button></div>
+    <article class="card alert-settings-card" aria-labelledby="alertsTitle">
+      <div class="card-head">
+        <div><p class="card-kicker">Notifications</p><h2 class="card-title" id="alertsTitle">Smart alerts</h2></div>
+        <span class="chip good" id="alertsStatus" role="status">All clear</span>
+      </div>
+      <div class="alerts-layout">
+        <form id="alertsForm" class="alert-settings" novalidate>
+          <label class="alert-field" for="alertBatteryThreshold">Battery alert below (%)
+            <input id="alertBatteryThreshold" name="batteryThreshold" type="number" min="1" max="100" step="1" value="20" inputmode="numeric">
+          </label>
+          <label class="alert-field" for="alertStaleMinutes">Sync alert after (minutes)
+            <input id="alertStaleMinutes" name="staleMinutes" type="number" min="1" max="1440" step="1" value="30" inputmode="numeric">
+          </label>
+          <p class="alert-settings-error" id="alertSettingsError" role="alert" hidden></p>
+          <button class="btn btn-primary" id="saveAlertsBtn" type="submit" disabled>Save thresholds</button>
+        </form>
+        <section aria-labelledby="alertHistoryTitle">
+          <div class="alert-history-head"><h3 id="alertHistoryTitle">Recent alerts</h3><span class="chip" id="alertHistoryCount">0</span></div>
+          <div class="alert-history-list" id="alertHistory" aria-live="polite"></div>
+        </section>
+      </div>
+      <p class="card-note">Settings are shared with the PhoneWatch viewer app. Battery events are recorded at sync; sync alerts are checked as this dashboard refreshes.</p>
+    </article>
     <div class="dash-grid" id="dashGrid" hidden>
       <article class="card span-12" id="screenCard">
         <div class="card-head">
@@ -182,7 +265,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
       <article class="card span-5"><div class="card-head"><div><p class="card-kicker">Connection</p><h2 class="card-title">Network &amp; status</h2></div><span class="chip" id="networkChip">—</span></div><div class="detail-list" id="statusList"></div><p class="card-note">Last successful sync: <span id="lastSyncInline">—</span></p></article>
       <article class="card span-12"><div class="card-head"><div><p class="card-kicker">Camera roll</p><h2 class="card-title">Recent photos</h2></div><span class="chip" id="photosChip">—</span></div><div id="photosContent"></div><p class="card-note">Thumbnails of the 12 most recent photos, refreshed when the monitored phone syncs. Tap a photo to view it larger.</p></article>
       <article class="card span-12"><div class="card-head"><div><p class="card-kicker">Diagnostics</p><h2 class="card-title">Screen Time data probe</h2></div><span class="chip" id="probeChip">—</span></div><div id="probeContent"></div><p class="card-note">Checks whether PhoneWatch can read iOS's private Screen Time stores on the monitored phone through the sandbox bridge, without the Family Controls entitlement.</p></article>
-      <article class="card span-12" aria-labelledby="remoteTitle"><div class="card-head"><div><p class="card-kicker">Remote controls</p><h2 class="card-title" id="remoteTitle">Wi-Fi &amp; Bluetooth</h2></div><span class="chip" id="remoteChip">—</span></div><p class="controls-text">Switch the monitored phone's Wi-Fi or Bluetooth on or off from here. Commands run when PhoneWatch next checks in (about every 10 seconds while the phone is open). If iOS blocks the direct switch, the phone opens the matching Settings screen instead.</p><div class="rc-grid"><div class="rc-row"><div><span class="rc-label">Wi-Fi</span><span class="rc-state" id="wifiRemoteState">Waiting for state</span></div><div class="rc-actions"><button class="rc-btn" id="wifiOnBtn" type="button" data-kind="wifi" data-action="on">On</button><button class="rc-btn" id="wifiOffBtn" type="button" data-kind="wifi" data-action="off">Off</button></div></div><div class="rc-row"><div><span class="rc-label">Bluetooth</span><span class="rc-state" id="bluetoothRemoteState">Waiting for state</span></div><div class="rc-actions"><button class="rc-btn" id="btOnBtn" type="button" data-kind="bluetooth" data-action="on">On</button><button class="rc-btn" id="btOffBtn" type="button" data-kind="bluetooth" data-action="off">Off</button></div></div></div><p class="rc-status" id="remoteStatus">No commands sent yet.</p><p class="card-note">Turning Wi-Fi off keeps the phone reachable only while it still has cellular data. iOS has no public switch API, so PhoneWatch tries the system's private Wi-Fi/Bluetooth managers and falls back to Settings if iOS blocks them.</p></article>
+      <article class="card span-12" aria-labelledby="remoteTitle"><div class="card-head"><div><p class="card-kicker">Remote controls</p><h2 class="card-title" id="remoteTitle">Wi-Fi &amp; Bluetooth</h2></div><span class="chip" id="remoteChip">—</span></div><p class="controls-text">Switch the monitored phone's Wi-Fi or Bluetooth on or off from here. Commands run when PhoneWatch next checks in (about every 5 seconds while the phone is open). If iOS blocks the direct switch, the phone opens the matching Settings screen instead. You can't turn off both radios: trying to turn off the second one keeps it on and switches PhoneWatch to telemetry-only mode.</p><div class="rc-grid"><div class="rc-row"><div><span class="rc-label">Wi-Fi</span><span class="rc-state" id="wifiRemoteState">Waiting for state</span></div><div class="rc-actions"><button class="rc-btn" id="wifiOnBtn" type="button" data-kind="wifi" data-action="on">On</button><button class="rc-btn" id="wifiOffBtn" type="button" data-kind="wifi" data-action="off">Off</button></div></div><div class="rc-row"><div><span class="rc-label">Bluetooth</span><span class="rc-state" id="bluetoothRemoteState">Waiting for state</span></div><div class="rc-actions"><button class="rc-btn" id="btOnBtn" type="button" data-kind="bluetooth" data-action="on">On</button><button class="rc-btn" id="btOffBtn" type="button" data-kind="bluetooth" data-action="off">Off</button></div></div></div><div class="rc-telemetry" id="telemetryBar" hidden><div><strong>Telemetry-only mode</strong><span id="telemetryText">Both off was blocked. One radio stays on and PhoneWatch syncs only lightweight telemetry every 20 seconds.</span></div><button class="rc-btn" id="fullSpeedBtn" type="button" data-kind="telemetry" data-action="off">Restore full speed</button></div><p class="rc-status" id="remoteStatus">No commands sent yet.</p><p class="card-note">Turning Wi-Fi off keeps the phone reachable only while it still has cellular data. Turning both off keeps the second radio on and limits PhoneWatch to telemetry-only sync (no photo, sandbox, or screen uploads, and a slower check-in). iOS has no public switch API, so PhoneWatch tries the system's private Wi-Fi/Bluetooth managers and falls back to Settings if iOS blocks them.</p></article>
       <article class="card span-5"><div class="card-head"><div><p class="card-kicker">History</p><h2 class="card-title">Battery rhythm</h2></div><span class="chip" id="rhythmChip">—</span></div><div id="rhythmContent"></div><p class="card-note">Recent battery samples, spaced out automatically to save power.</p></article>
       <article class="card span-7"><div class="card-head"><div><p class="card-kicker">Admin controls</p><h2 class="card-title">Monitoring controls</h2></div></div><div class="controls-body"><p class="controls-text">Stopping removes the pairing from the monitored phone, clears its shared data and photos, and returns PhoneWatch on that phone to browser-only mode. The phone stops sharing on its next sync.</p><div class="controls-actions"><button class="btn btn-danger" id="stopBtn" type="button">Stop monitoring</button><span class="controls-hint" id="stopHint"></span></div></div></article>
     </div>
@@ -193,7 +276,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
 <script>
 (function () {
   'use strict';
-  var state = { code: '', payload: null, photos: [], photosError: '', photosLoading: false, photosLoaded: false, lastPhotosFetchAt: 0, timer: null, loading: false, refreshing: false, blockBusy: false, screen: null, screenState: { live: false, pending: false }, screenLive: false, screenLoading: false, screenError: '', screenLastFetchAt: 0, screenRequestedAt: 0, screenPollTimer: null, screenKeepaliveCounter: 0, appScreensSig: '' };
+  var state = { code: '', payload: null, photos: [], photosError: '', photosLoading: false, photosLoaded: false, lastPhotosFetchAt: 0, timer: null, loading: false, refreshing: false, blockBusy: false, alertsSaving: false, alertSettingsDirty: false, alertSettingsError: '', screen: null, screenState: { live: false, pending: false }, screenLive: false, screenLoading: false, screenError: '', screenLastFetchAt: 0, screenRequestedAt: 0, screenPollTimer: null, screenKeepaliveCounter: 0, appScreensSig: '' };
   function $(id) { return document.getElementById(id); }
   function show(el, v) { if (el) el.hidden = !v; }
   function setText(id, t) { var e = $(id); if (e) e.textContent = t; }
@@ -253,6 +336,79 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     else { text = 'Blocked in PhoneWatch\'s browser. Allow Screen Time on ' + name + ' to block these domains in Safari and other apps too.'; tone = 'warn'; }
     box.className = 'dns-status' + (tone ? ' ' + tone : ''); box.textContent = text;
   }
+  function alertTitle(alert, settings) {
+    if (alert.type === 'battery_low') return 'Battery reached ' + (alert.value === null || alert.value === undefined ? '—' : alert.value + '%');
+    return 'Sync overdue';
+  }
+  function alertDetail(alert, settings) {
+    if (alert.type === 'battery_low') return 'Below the ' + (alert.threshold || settings.batteryThreshold) + '% alert level.';
+    return 'No sync for more than ' + (alert.threshold || settings.staleMinutes) + ' minutes.';
+  }
+  function renderAlerts(payload) {
+    var summary = payload && payload.alerts ? payload.alerts : {}, settings = summary.settings || { batteryThreshold: 20, staleMinutes: 30 };
+    var history = Array.isArray(summary.history) ? summary.history : [];
+    var active = history.filter(function (alert) { return !alert.resolvedAt; });
+    var banner = $('alertBanner'); clear(banner);
+    if (active.length) {
+      banner.className = 'alert-banner' + (active.some(function (alert) { return alert.type === 'battery_low'; }) ? ' bad' : ' warn');
+      active.forEach(function (alert) {
+        var row = el('div', 'alert-banner-row'), mark = el('div', 'alert-mark', alert.type === 'battery_low' ? '!' : '↻');
+        var copy = el('div'); copy.appendChild(el('strong', '', alertTitle(alert, settings))); copy.appendChild(el('span', '', alertDetail(alert, settings)));
+        row.appendChild(mark); row.appendChild(copy); banner.appendChild(row);
+      });
+      show(banner, true);
+    } else show(banner, false);
+
+    var status = $('alertsStatus');
+    status.className = 'chip ' + (active.length ? (active.some(function (alert) { return alert.type === 'battery_low'; }) ? 'bad' : 'warn') : 'good');
+    status.textContent = active.length ? active.length + ' active' : 'All clear';
+    if (!state.alertSettingsDirty) {
+      $('alertBatteryThreshold').value = String(settings.batteryThreshold);
+      $('alertStaleMinutes').value = String(settings.staleMinutes);
+    }
+    var save = $('saveAlertsBtn');
+    save.disabled = state.alertsSaving || !state.alertSettingsDirty;
+    save.textContent = state.alertsSaving ? 'Saving…' : 'Save thresholds';
+    show($('alertSettingsError'), !!state.alertSettingsError);
+    setText('alertSettingsError', state.alertSettingsError);
+    setText('alertHistoryCount', String(history.length));
+
+    var list = $('alertHistory'); clear(list);
+    if (!history.length) {
+      list.appendChild(el('p', 'card-note', 'No alerts yet. New battery and sync alerts will appear here.'));
+      return;
+    }
+    history.forEach(function (alert) {
+      var row = el('div', 'alert-history-row' + (alert.type === 'sync_stale' ? ' sync' : ''));
+      row.appendChild(el('span', 'alert-mark', alert.type === 'battery_low' ? '!' : '↻'));
+      var copy = el('div', 'alert-history-main');
+      copy.appendChild(el('strong', '', alertTitle(alert, settings)));
+      copy.appendChild(el('span', '', alertDetail(alert, settings)));
+      row.appendChild(copy);
+      row.appendChild(el('span', 'alert-history-state', alert.resolvedAt ? 'Resolved ' + timeAgo(alert.resolvedAt) : 'Active · ' + timeAgo(alert.occurredAt)));
+      list.appendChild(row);
+    });
+  }
+  async function saveAlertSettings(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    if (!state.code || state.alertsSaving) return;
+    var batteryThreshold = Number($('alertBatteryThreshold').value), staleMinutes = Number($('alertStaleMinutes').value);
+    state.alertSettingsDirty = true;
+    state.alertSettingsError = '';
+    if (!Number.isInteger(batteryThreshold) || batteryThreshold < 1 || batteryThreshold > 100) state.alertSettingsError = 'Choose a battery threshold from 1 to 100 percent.';
+    else if (!Number.isInteger(staleMinutes) || staleMinutes < 1 || staleMinutes > 1440) state.alertSettingsError = 'Choose a sync threshold from 1 to 1,440 minutes.';
+    if (state.alertSettingsError) { renderAlerts(state.payload); return; }
+    state.alertsSaving = true; renderAlerts(state.payload);
+    try {
+      var res = await fetch('/v1/view/' + encodeURIComponent(state.code) + '/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ batteryThreshold: batteryThreshold, staleMinutes: staleMinutes }) });
+      var data = null; try { data = await res.json(); } catch (e) {}
+      if (!res.ok) throw new Error((data && data.error) || 'Could not save alert thresholds.');
+      if (state.payload && data && data.alerts) state.payload.alerts = data.alerts;
+      state.alertSettingsDirty = false; state.alertSettingsError = '';
+      render();
+    } catch (error) { state.alertSettingsError = error.message || 'Could not save alert thresholds.'; }
+    finally { state.alertsSaving = false; renderAlerts(state.payload); }
+  }
   async function addBlockedDomain(event) {
     if (event && event.preventDefault) event.preventDefault();
     if (!state.code || state.blockBusy) return;
@@ -281,7 +437,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
   }
   function setLanding(v) { show($('landing'), v); show($('dashboard'), !v); show($('topActions'), !v && !!state.payload); }
   function updateUrl(code) { try { var u = new URL(window.location.href); if (code) u.searchParams.set('code', code); else u.searchParams.delete('code'); window.history.replaceState(null, '', u.toString()); } catch (e) {} }
-  function schedule() { if (state.timer) clearTimeout(state.timer); state.timer = setTimeout(function () { if (state.code && document.visibilityState === 'visible') refresh(true, false); else schedule(); }, 20000); }
+  function schedule() { if (state.timer) clearTimeout(state.timer); state.timer = setTimeout(function () { if (state.code && document.visibilityState === 'visible') refresh(true, false); else schedule(); }, 5000); }
   function activityName(raw) { switch (String(raw || '').toLowerCase()) { case 'stationary': return 'Stationary'; case 'walking': return 'Walking'; case 'running': return 'Running'; case 'automotive': return 'In a vehicle'; case 'cycling': return 'Cycling'; default: return 'Unknown'; } }
   async function connect(raw, opts) {
     opts = opts || {}; var code = normalizeCode(raw);
@@ -291,7 +447,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     try {
       var res = await fetch('/v1/view/' + encodeURIComponent(code), { headers: { 'Accept': 'application/json' }, cache: 'no-store' }); var data = null; try { data = await res.json(); } catch (e) {}
       if (!res.ok) { var err = new Error((data && data.error) || 'Could not reach that phone.'); err.status = res.status; throw err; }
-      state.code = code; state.payload = data; state.photos = []; state.photosError = ''; state.photosLoaded = false; state.lastPhotosFetchAt = 0;
+      state.code = code; state.payload = data; state.alertSettingsDirty = false; state.alertSettingsError = ''; state.photos = []; state.photosError = ''; state.photosLoaded = false; state.lastPhotosFetchAt = 0;
       resetScreenView();
       if (!opts.fromStored) { try { localStorage.setItem('phonewatch_code', code); } catch (e) {} }
       updateUrl(code); setLanding(false); $('codeInput').value = formatCode(code); showBlockError(''); $('blockInput').value = ''; render(); loadPhotos(true); loadScreen(true); schedule();
@@ -326,7 +482,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     var sub = snap && snap.device && snap.device.systemVersion ? (snap.device.model || device.model || 'iPhone') + ' · ' + (snap.device.systemName || 'iOS') + ' ' + snap.device.systemVersion : (device.model || 'iPhone');
     sub += ' · ' + (lastSeen ? 'Last seen ' + timeAgo(lastSeen) : 'Not synced yet'); setText('deviceSub', sub);
     var pill = $('statusPill'); pill.className = 'status-pill'; if (!snap) pill.textContent = 'Waiting'; else if (age <= 300000) { pill.classList.add('live'); pill.textContent = 'Live'; } else if (age <= 3600000) { pill.classList.add('recent'); pill.textContent = 'Recent'; } else { pill.classList.add('offline'); pill.textContent = 'Offline'; }
-    show($('waitingCard'), !snap); show($('dashGrid'), !!snap); show($('refreshBtnMain'), !!snap); setText('stopHint', 'Code ' + formatCode(state.code)); renderBlocking(); renderRemoteControls(); renderRemoteScreen();
+    show($('waitingCard'), !snap); show($('dashGrid'), !!snap); show($('refreshBtnMain'), !!snap); setText('stopHint', 'Code ' + formatCode(state.code)); renderBlocking(); renderRemoteControls(); renderRemoteScreen(); renderAlerts(payload);
     if (!snap) { setText('waitingText', 'Waiting for the first sync from ' + (device.name || 'the monitored phone') + '. Open PhoneWatch on that phone and keep it nearby.'); renderPhotos(); return; }
     renderBattery(snap); renderScreen(snap.screenTime || {}); renderLocation(snap.location || null); renderVisits(Array.isArray(snap.browsing) ? snap.browsing : []); renderRhythm(Array.isArray(snap.heartbeats) ? snap.heartbeats : []); renderDetails(snap, device, lastSeen); renderMotion(snap.motion || null); renderBluetooth(snap.bluetooth || null); renderPhotos(); renderSandbox(snap.sandbox || null); renderScreenTimeProbe(snap.screenTimeProbe || null); renderRemoteControls();
   }
@@ -450,13 +606,14 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
 
   function remoteCommandText(cmd) {
     if (!cmd) return 'No commands sent yet.';
-    var kind = cmd.kind === 'wifi' ? 'Wi-Fi' : cmd.kind === 'bluetooth' ? 'Bluetooth' : cmd.kind;
+    var kind = cmd.kind === 'wifi' ? 'Wi-Fi' : cmd.kind === 'bluetooth' ? 'Bluetooth' : cmd.kind === 'telemetry' ? 'Telemetry mode' : cmd.kind;
     var action = cmd.action === 'on' ? 'on' : 'off';
     var prefix = kind + ' ' + action;
     switch (String(cmd.status || '')) {
       case 'pending': return prefix + ': queued, waiting for the phone to check in.';
       case 'delivered': return prefix + ': sent to the phone, waiting for confirmation.';
       case 'done': return prefix + ': ' + (cmd.result || 'done') + (cmd.completedAt ? ' · ' + timeAgo(cmd.completedAt) : '');
+      case 'throttled': return prefix + ': ' + (cmd.result || 'Both off blocked — telemetry-only mode on.');
       case 'fallback': return prefix + ': ' + (cmd.result || 'Opened Settings on the phone.');
       case 'failed': return prefix + ' failed: ' + (cmd.result || 'Unknown error.');
       case 'superseded': return prefix + ': replaced by a newer command.';
@@ -483,8 +640,14 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     [wifiOn, wifiOff, btOn, btOff].forEach(function (btn) { btn.disabled = busy; });
     var commands = payload && Array.isArray(payload.commands) ? payload.commands : [];
     var latest = commands[0], chip = $('remoteChip');
-    if (latest) {
-      var labels = { pending: 'Queued', delivered: 'Sent to phone', done: 'Done', failed: 'Failed', fallback: 'Settings opened', superseded: 'Replaced' };
+    var telemetryActive = !!(snap && snap.telemetryOnly === true) || !!(latest && latest.status === 'throttled');
+    var telemetryBar = $('telemetryBar'), fullSpeed = $('fullSpeedBtn');
+    if (telemetryBar) show(telemetryBar, telemetryActive);
+    if (fullSpeed) fullSpeed.disabled = busy;
+    if (telemetryActive) {
+      chip.textContent = 'Telemetry only'; chip.className = 'chip warn';
+    } else if (latest) {
+      var labels = { pending: 'Queued', delivered: 'Sent to phone', done: 'Done', failed: 'Failed', fallback: 'Settings opened', superseded: 'Replaced', throttled: 'Telemetry only' };
       chip.textContent = labels[latest.status] || latest.status || 'Ready';
       chip.className = 'chip ' + (latest.status === 'done' ? 'good' : latest.status === 'failed' ? 'bad' : (latest.status === 'fallback' || latest.status === 'delivered') ? 'warn' : '');
     } else { chip.className = 'chip'; chip.textContent = 'Ready'; }
@@ -493,7 +656,7 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
   async function sendRemoteCommand(kind, action) {
     if (!state.code || state.commandBusy) return;
     state.commandBusy = true; showBanner('');
-    var kindName = kind === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
+    var kindName = kind === 'wifi' ? 'Wi-Fi' : kind === 'bluetooth' ? 'Bluetooth' : 'Telemetry mode';
     setText('remoteStatus', 'Sending ' + kindName + ' ' + action + ' command…'); renderRemoteControls();
     try {
       var res = await fetch('/v1/view/' + encodeURIComponent(state.code) + '/command', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ kind: kind, action: action }) });
@@ -625,10 +788,10 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     if (!state.code) return; var name = state.payload && state.payload.device && state.payload.device.name ? state.payload.device.name : 'this phone';
     if (!window.confirm('Stop monitoring ' + name + '? This removes the pairing and clears shared data and photos from PhoneWatch.')) return;
     var btn = $('stopBtn'), old = btn.textContent; btn.disabled = true; btn.textContent = 'Stopping…';
-    try { var res = await fetch('/v1/view/' + encodeURIComponent(state.code), { method: 'DELETE', headers: { 'Accept': 'application/json' } }); var data = null; try { data = await res.json(); } catch (e) {} if (!res.ok) throw new Error((data && data.error) || 'Could not stop monitoring.'); if (state.timer) clearTimeout(state.timer); try { localStorage.removeItem('phonewatch_code'); } catch (e) {} updateUrl(''); state.code = ''; state.payload = null; state.photos = []; state.photosError = ''; $('codeInput').value = ''; show($('dashboard'), false); show($('landing'), true); show($('topActions'), false); show($('landingNotice'), true); setText('landingNotice', 'Monitoring stopped for ' + name + '. That phone stops sharing on its next sync. Enter a new pairing code to view another phone.'); closeLightbox(); showPairError(''); showBanner(''); }
+    try { var res = await fetch('/v1/view/' + encodeURIComponent(state.code), { method: 'DELETE', headers: { 'Accept': 'application/json' } }); var data = null; try { data = await res.json(); } catch (e) {} if (!res.ok) throw new Error((data && data.error) || 'Could not stop monitoring.'); if (state.timer) clearTimeout(state.timer); try { localStorage.removeItem('phonewatch_code'); } catch (e) {} updateUrl(''); state.code = ''; state.payload = null; state.photos = []; state.photosError = ''; $('codeInput').value = ''; show($('dashboard'), false); show($('landing'), true); show($('topActions'), false); show($('landingNotice'), true); setText('landingNotice', 'Monitoring stopped for ' + name + '. That phone stops sharing on its next sync. Enter a new pairing code to view another phone.'); resetScreenView(); closeLightbox(); showPairError(''); showBanner(''); }
     catch (error) { showBanner('Could not stop monitoring: ' + error.message); } finally { btn.disabled = false; btn.textContent = old; }
   }
-  function changeCode() { if (state.timer) clearTimeout(state.timer); try { localStorage.removeItem('phonewatch_code'); } catch (e) {} state.code = ''; state.payload = null; state.photos = []; state.photosError = ''; updateUrl(''); $('codeInput').value = ''; show($('dashboard'), false); show($('landing'), true); show($('topActions'), false); showBanner(''); showPairError(''); show($('landingNotice'), false); closeLightbox(); $('codeInput').focus(); }
+  function changeCode() { if (state.timer) clearTimeout(state.timer); try { localStorage.removeItem('phonewatch_code'); } catch (e) {} state.code = ''; state.payload = null; state.photos = []; state.photosError = ''; updateUrl(''); $('codeInput').value = ''; show($('dashboard'), false); show($('landing'), true); show($('topActions'), false); showBanner(''); showPairError(''); show($('landingNotice'), false); resetScreenView(); closeLightbox(); $('codeInput').focus(); }
   function formatFileSize(n) { var v = Number(n) || 0; if (v <= 0) return '—'; if (v < 1024) return v + ' B'; if (v < 1048576) return Math.round(v / 1024) + ' KB'; if (v < 1073741824) return (Math.round((v / 1048576) * 10) / 10) + ' MB'; return (Math.round((v / 1073741824) * 10) / 10) + ' GB'; }
   function sandboxUnavailableText(sandbox) { if (!sandbox) return 'Waiting for the monitored phone to update PhoneWatch.'; return sandbox.message && String(sandbox.message).trim() ? String(sandbox.message) : 'The sandbox bridge is not available on the monitored phone.'; }
   function renderSandbox(sandbox) { renderMessages(sandbox || null); renderFiles(sandbox || null); renderBrowserHistory(sandbox || null); renderApps(sandbox || null); renderExtras(sandbox || null); }
@@ -724,14 +887,215 @@ main { max-width:1224px; margin:0 auto; padding:0 24px; }
     wrap.appendChild(grid);
   }
   function moonShort(v) { var d = parseDate(v); return d ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''; }
+  var authConfig = null, authUser = null, authNotice = '';
+  function readableProvider(provider) { return provider === 'apple' ? 'Apple' : 'Google'; }
+  function authFact(label, value) { var box = el('div', 'auth-fact'); box.appendChild(el('span', '', label)); box.appendChild(el('strong', '', value)); return box; }
+  function updateAuthChrome() {
+    var chip = $('authChip'), signOutBtn = $('signOutBtn'), signInTopBtn = $('signInTopBtn');
+    if (chip) { clear(chip); if (authUser) { chip.hidden = false; chip.appendChild(el('span', 'auth-chip-dot', '')); chip.appendChild(el('span', '', authUser.name || authUser.email || readableProvider(authUser.provider))); } else chip.hidden = true; }
+    if (signOutBtn) signOutBtn.hidden = !authUser;
+    if (signInTopBtn) signInTopBtn.hidden = !!authUser;
+  }
+  function renderAuth() {
+    var body = $('authBody'); if (!body) return;
+    clear(body); updateAuthChrome();
+    if (authUser) {
+      var user = authUser;
+      var head = el('div', 'auth-user');
+      if (user.picture && user.picture.indexOf('https://') === 0) { var img = document.createElement('img'); img.className = 'auth-avatar'; img.src = user.picture; img.alt = ''; img.referrerPolicy = 'no-referrer'; head.appendChild(img); }
+      else { head.appendChild(el('div', 'auth-avatar auth-avatar-mark', (user.name || user.email || '?').charAt(0).toUpperCase())); }
+      var who = el('div'); who.style.minWidth = '0';
+      who.appendChild(el('div', 'auth-name', user.name || user.email || 'Signed in'));
+      who.appendChild(el('div', 'auth-email', user.email || 'No email shared'));
+      head.appendChild(who);
+      head.appendChild(el('span', 'chip good', 'Signed in with ' + readableProvider(user.provider)));
+      body.appendChild(head);
+      var facts = el('div', 'auth-facts');
+      if (user.provider === 'google') {
+        facts.appendChild(authFact('Full name', user.name || '—'));
+        facts.appendChild(authFact('First name', user.given_name || '—'));
+        facts.appendChild(authFact('Last name', user.family_name || '—'));
+        facts.appendChild(authFact('Email', user.email || '—'));
+        facts.appendChild(authFact('Email verified', user.email_verified ? 'Yes' : 'No'));
+        facts.appendChild(authFact('Locale', user.locale || '—'));
+        facts.appendChild(authFact('Google account ID', user.sub || '—'));
+        if (user.hd) facts.appendChild(authFact('Workspace domain', user.hd));
+      } else {
+        facts.appendChild(authFact('Full name', user.name || 'Not shared by Apple'));
+        facts.appendChild(authFact('Email', user.email || '—'));
+        facts.appendChild(authFact('Email verified', user.email_verified ? 'Yes' : 'No'));
+        facts.appendChild(authFact('Private relay email', user.private_email ? 'Yes' : 'No'));
+        facts.appendChild(authFact('Apple user ID', user.sub || '—'));
+      }
+      body.appendChild(facts);
+      var note = el('p', 'auth-hint', 'Profile details come from the ' + readableProvider(user.provider) + ' ID token and are kept in a signed, HttpOnly session cookie for this browser.');
+      note.style.margin = '12px 0 0';
+      body.appendChild(note);
+      var outBtn = el('button', 'btn btn-ghost btn-small', 'Sign out');
+      outBtn.type = 'button'; outBtn.style.marginTop = '12px';
+      outBtn.addEventListener('click', function () { signOut(); });
+      body.appendChild(outBtn);
+      return;
+    }
+    var top = el('div', 'auth-head');
+    top.appendChild(el('div', 'auth-title', 'Sign in'));
+    top.appendChild(el('span', 'chip', 'Not signed in'));
+    body.appendChild(top);
+    body.appendChild(el('p', 'auth-hint', 'Sign in with Google to show your Google account info on this dashboard. Sign in with Apple works once an Apple Services ID and key are configured.'));
+    if (authNotice) { var err = el('p', 'auth-error', authNotice); err.style.margin = '10px 0 0'; body.appendChild(err); }
+    var googleBox = el('div', 'auth-provider');
+    googleBox.appendChild(el('div', 'auth-provider-title', 'Google'));
+    if (authConfig && authConfig.google && authConfig.google.enabled) {
+      var host = el('div', 'google-button'); host.id = 'googleButton'; googleBox.appendChild(host);
+      body.appendChild(googleBox);
+      mountGoogleButton(authConfig.google.clientId);
+    } else {
+      googleBox.appendChild(el('p', 'auth-hint', 'Free: in Google Cloud Console create an OAuth client ID (Web application) with this site as an authorized JavaScript origin, then paste the Client ID here.'));
+      googleBox.appendChild(authSetupForm('google'));
+      body.appendChild(googleBox);
+    }
+    var appleBox = el('div', 'auth-provider');
+    appleBox.appendChild(el('div', 'auth-provider-title', 'Apple'));
+    if (authConfig && authConfig.apple && authConfig.apple.enabled) {
+      var appleLink = el('a', 'btn btn-apple', 'Sign in with Apple');
+      appleLink.href = '/v1/auth/apple/start';
+      appleBox.appendChild(appleLink);
+      appleBox.appendChild(el('p', 'auth-hint', 'Apple sends your name only on the first sign-in; PhoneWatch keeps it on your account after that.'));
+    } else {
+      appleBox.appendChild(el('p', 'auth-hint', 'Sign in with Apple for websites needs a paid Apple Developer account (a Services ID and a Sign in with Apple .p8 key); a free Apple ID cannot do it. Google sign-in is free.'));
+      appleBox.appendChild(authSetupForm('apple'));
+    }
+    body.appendChild(appleBox);
+  }
+  function authSetupForm(kind) {
+    var details = el('details', 'auth-setup');
+    details.appendChild(el('summary', '', kind === 'google' ? 'Set up Google sign-in' : 'Set up Apple sign-in'));
+    var form = el('div', 'auth-form');
+    var status = el('p', 'auth-hint', '');
+    function field(labelText, id, placeholder, multiline) {
+      form.appendChild(el('label', 'auth-hint', labelText));
+      var input = document.createElement(multiline ? 'textarea' : 'input');
+      input.id = id; input.placeholder = placeholder || '';
+      if (!multiline) input.type = 'text';
+      input.autocomplete = 'off'; input.spellcheck = false;
+      form.appendChild(input);
+      return input;
+    }
+    if (kind === 'google') {
+      form.appendChild(el('p', 'auth-hint', 'Google Cloud Console → APIs & Services → Credentials → Create credentials → OAuth client ID → Web application. Authorized JavaScript origin: ' + window.location.origin));
+      field('Google OAuth Client ID', 'googleClientIdInput', '1234567890-abc.apps.googleusercontent.com');
+      var saveGoogle = el('button', 'btn btn-primary btn-small', 'Save Google sign-in');
+      saveGoogle.type = 'button';
+      saveGoogle.addEventListener('click', function () { submitAuthSettings({ googleClientId: $('googleClientIdInput').value.trim() }, status, saveGoogle); });
+      form.appendChild(saveGoogle);
+    } else {
+      form.appendChild(el('p', 'auth-hint', 'In the Apple Developer portal create a Services ID with Sign in with Apple and Return URL ' + window.location.origin + '/v1/auth/apple/callback, then create a Sign in with Apple key (.p8).'));
+      field('Services ID', 'appleClientIdInput', 'com.example.phonewatch.web');
+      field('Team ID', 'appleTeamIdInput', 'ABCDE12345');
+      field('Key ID', 'appleKeyIdInput', 'ABCDE12345');
+      field('Private key (.p8)', 'applePrivateKeyInput', '-----BEGIN PRIVATE KEY-----\\nMIGT...\\n-----END PRIVATE KEY-----', true);
+      var saveApple = el('button', 'btn btn-primary btn-small', 'Save Apple sign-in');
+      saveApple.type = 'button';
+      saveApple.addEventListener('click', function () {
+        submitAuthSettings({ apple: { clientId: $('appleClientIdInput').value.trim(), teamId: $('appleTeamIdInput').value.trim(), keyId: $('appleKeyIdInput').value.trim(), privateKey: $('applePrivateKeyInput').value } }, status, saveApple);
+      });
+      form.appendChild(saveApple);
+    }
+    form.appendChild(status);
+    details.appendChild(form);
+    return details;
+  }
+  async function submitAuthSettings(payload, statusEl, button) {
+    statusEl.textContent = 'Saving…'; button.disabled = true;
+    try {
+      var res = await fetch('/v1/auth/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(payload) });
+      var data = null; try { data = await res.json(); } catch (e) {}
+      if (!res.ok) throw new Error((data && data.error) || 'Could not save that.');
+      authConfig = data; authNotice = ''; renderAuth();
+    } catch (error) {
+      statusEl.textContent = error.message || 'Could not save that.';
+      button.disabled = false;
+    }
+  }
+  function ensureGoogleScript(done) {
+    if (window.google && window.google.accounts && window.google.accounts.id) { done(); return; }
+    var existing = document.getElementById('gsiScript');
+    if (existing) {
+      if (existing.getAttribute('data-loaded') === '1') { done(); return; }
+      existing.addEventListener('load', function () { existing.setAttribute('data-loaded', '1'); done(); });
+      return;
+    }
+    var script = document.createElement('script');
+    script.id = 'gsiScript'; script.src = 'https://accounts.google.com/gsi/client'; script.async = true; script.defer = true;
+    script.addEventListener('load', function () { script.setAttribute('data-loaded', '1'); done(); });
+    script.addEventListener('error', function () { var host = $('googleButton'); if (host) { clear(host); host.appendChild(el('p', 'auth-error', 'Could not load Google sign-in. Check the connection and reload.')); } });
+    document.head.appendChild(script);
+  }
+  function mountGoogleButton(clientId) {
+    ensureGoogleScript(function () {
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+      var host = $('googleButton'); if (!host) return;
+      try {
+        window.google.accounts.id.initialize({ client_id: clientId, callback: onGoogleCredential, ux_mode: 'popup', auto_select: false });
+        window.google.accounts.id.renderButton(host, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: 260 });
+      } catch (e) {
+        clear(host); host.appendChild(el('p', 'auth-error', 'Google sign-in could not start.'));
+      }
+    });
+  }
+  async function onGoogleCredential(response) {
+    if (!response || !response.credential) { authNotice = 'Google did not return a credential.'; renderAuth(); return; }
+    try {
+      var res = await fetch('/v1/auth/google', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ credential: response.credential }) });
+      var data = null; try { data = await res.json(); } catch (e) {}
+      if (!res.ok || !data.user) throw new Error((data && data.error) || 'Google sign-in failed.');
+      authUser = data.user; authNotice = ''; renderAuth();
+    } catch (error) {
+      authNotice = error.message || 'Google sign-in failed.'; renderAuth();
+    }
+  }
+  async function signOut() {
+    try { await fetch('/v1/auth/logout', { method: 'POST', headers: { Accept: 'application/json' } }); } catch (e) {}
+    authUser = null; authNotice = ''; renderAuth();
+  }
+  async function loadAuth() {
+    try {
+      var results = await Promise.all([
+        fetch('/v1/auth/config', { headers: { Accept: 'application/json' }, cache: 'no-store' }),
+        fetch('/v1/auth/me', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+      ]);
+      var config = await results[0].json();
+      var me = await results[1].json();
+      authConfig = config; authUser = (me && me.user) || null;
+    } catch (e) {
+      authConfig = { google: { enabled: false }, apple: { enabled: false } };
+    }
+    var params = new URLSearchParams(window.location.search);
+    var authError = params.get('auth_error');
+    if (authError) {
+      authNotice = authError === 'apple_setup' ? 'Apple sign-in is not configured yet.' : authError === 'apple_denied' ? 'Apple sign-in was cancelled.' : 'Apple sign-in failed. Check the Services ID, key and Return URL.';
+    }
+    if (authError || params.get('auth')) {
+      try { var u = new URL(window.location.href); u.searchParams.delete('auth_error'); u.searchParams.delete('auth'); window.history.replaceState(null, '', u.toString()); } catch (e) {}
+    }
+    renderAuth();
+  }
   function init() {
     $('codeInput').addEventListener('input', function () { $('codeInput').value = formatCode($('codeInput').value); showPairError(''); });
     $('pairForm').addEventListener('submit', function (e) { e.preventDefault(); connect($('codeInput').value); });
+    $('signInTopBtn').addEventListener('click', function () { setLanding(true); window.scrollTo(0, 0); });
+    $('signOutBtn').addEventListener('click', function () { signOut(); });
+    loadAuth();
     $('blockForm').addEventListener('submit', addBlockedDomain);
+    $('alertsForm').addEventListener('submit', saveAlertSettings);
+    ['alertBatteryThreshold', 'alertStaleMinutes'].forEach(function (id) { $(id).addEventListener('input', function () { state.alertSettingsDirty = true; state.alertSettingsError = ''; renderAlerts(state.payload); }); });
+    $('screenCaptureBtn').addEventListener('click', requestScreenCapture);
+    $('screenLiveBtn').addEventListener('click', toggleScreenLive);
+    $('screenImage').addEventListener('click', function () { if (state.screen && state.screen.dataUrl) openImageLightbox(state.screen.dataUrl, 'Screen from ' + ((state.payload && state.payload.device && state.payload.device.name) || 'the monitored phone'), 'Captured ' + timeAgo(state.screen.capturedAt)); });
     document.querySelectorAll('[data-kind][data-action]').forEach(function (btn) { btn.addEventListener('click', function () { sendRemoteCommand(btn.getAttribute('data-kind'), btn.getAttribute('data-action')); }); });
     $('changeBtn').addEventListener('click', changeCode); $('refreshBtn').addEventListener('click', function () { refresh(false, true); }); $('refreshBtnMain').addEventListener('click', function () { refresh(false, true); }); $('waitingRetry').addEventListener('click', function () { refresh(false, true); }); $('stopBtn').addEventListener('click', stopMonitoring);
     $('lightboxClose').addEventListener('click', closeLightbox); $('lightbox').addEventListener('click', function (e) { if (e.target === $('lightbox')) closeLightbox(); }); document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('lightbox').hidden) closeLightbox(); });
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && state.code) refresh(true, false); });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && state.code) { refresh(true, false); loadScreen(true); } });
     var params = new URLSearchParams(window.location.search), fromUrl = normalizeCode(params.get('code') || ''), stored = ''; try { stored = normalizeCode(localStorage.getItem('phonewatch_code') || ''); } catch (e) {} var code = fromUrl || stored;
     if (code.length === 8) { $('codeInput').value = formatCode(code); connect(code, { fromStored: true }); } else { setLanding(true); }
   }

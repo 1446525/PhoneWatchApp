@@ -70,3 +70,36 @@ CREATE TABLE IF NOT EXISTS device_commands (
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_commands_device ON device_commands (device_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS auth_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_users (
+  provider TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  profile_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (provider, sub)
+);
+
+CREATE TABLE IF NOT EXISTS alert_settings (
+  device_id TEXT PRIMARY KEY,
+  battery_threshold INTEGER NOT NULL DEFAULT 20,
+  stale_minutes INTEGER NOT NULL DEFAULT 30,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_alerts (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  value INTEGER,
+  threshold INTEGER,
+  occurred_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_alerts_device ON device_alerts (device_id, occurred_at DESC);

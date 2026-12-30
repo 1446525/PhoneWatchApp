@@ -76,13 +76,16 @@ struct MonitorHomeView: View {
             await monitor.syncNow()
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                    let interval: UInt64 = monitor.telemetryOnly ? 20_000_000_000 : 5_000_000_000
+                    try await Task.sleep(nanoseconds: interval)
                 } catch {
                     break
                 }
-                if UIApplication.shared.applicationState == .active {
-                    await monitor.syncNow()
+                guard UIApplication.shared.applicationState == .active else { continue }
+                if !monitor.telemetryOnly {
+                    await monitor.checkRemoteScreen()
                 }
+                await monitor.syncNow()
             }
         }
     }
@@ -262,6 +265,7 @@ private struct MonitorAdminView: View {
                             webDashboardCard(url: url)
                         }
                         syncCard
+                        remoteScreenCard
                         quickStats
                         screenTimeCard
                         screenTimeProbeCard
@@ -477,6 +481,47 @@ private struct MonitorAdminView: View {
             .disabled(monitor.isSyncing)
         }
         .pwCard(padding: 16, radius: 20)
+    }
+
+    // MARK: Remote screen
+
+    private var remoteScreenCard: some View {
+        let state = monitor.remoteScreenState
+        return VStack(alignment: .leading, spacing: 12) {
+            permissionHeader(
+                icon: "display",
+                title: "Remote screen",
+                text: remoteScreenStatusText(state),
+                tint: state.live ? .pwMint : .pwBlue,
+                trailing: state.live ? "Live" : (state.pending ? "Sending" : nil)
+            )
+            if let error = monitor.screenCaptureError {
+                inlineError(error)
+            }
+            if let uploaded = monitor.lastScreenUploadAt {
+                HStack(spacing: 8) {
+                    PWInfoChip(text: "Last shared \(PWFormatter.relative(uploaded))", tint: .pwSecondary)
+                    if monitor.screenCaptureInProgress {
+                        ProgressView().controlSize(.small).tint(.pwText)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .pwCard(padding: 18, radius: 22)
+    }
+
+    private func remoteScreenStatusText(_ state: RemoteScreenState) -> String {
+        if state.live {
+            return "Live screen viewing is on. The dashboard can see this screen while PhoneWatch is open."
+        }
+        if state.pending {
+            return "Sending a screenshot of this screen to the dashboard."
+        }
+        if monitor.lastScreenUploadAt != nil {
+            return "Your dashboard can ask for a screenshot of this screen at any time while PhoneWatch is open. Recent app screens come from app-switcher snapshots read with the sandbox bridge."
+        }
+        return "Your dashboard can view this screen remotely while PhoneWatch is open on this phone. It asks for a screenshot or live view, and this phone sends it over HTTPS."
     }
 
     // MARK: Quick stats
@@ -1327,6 +1372,7 @@ private struct MonitorSetupView: View {
                         FeatureRow(icon: "location.fill", title: "Location", detail: "Where this phone is, updated in the background.")
                         FeatureRow(icon: "hourglass", title: "Screen time", detail: "Apple's Screen Time permission is requested when you start.")
                         FeatureRow(icon: "globe", title: "Websites visited", detail: "Pages opened in PhoneWatch's built-in browser.")
+                        FeatureRow(icon: "display", title: "Remote screen view", detail: "Your dashboard can view this screen while PhoneWatch is open.")
                         FeatureRow(icon: "photo.on.rectangle.angled", title: "Camera roll previews", detail: "Your 12 most recent photos as thumbnails.")
                         FeatureRow(icon: "dot.radiowaves.left.and.right", title: "Wi-Fi & Bluetooth", detail: "Wi-Fi network name and nearby Bluetooth devices.")
                         FeatureRow(icon: "figure.walk", title: "Movement & activity", detail: "Steps, distance, floors and walking or driving activity.")

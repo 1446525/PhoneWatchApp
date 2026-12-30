@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import UIKit
 
 final class SandboxScanner {
     static let shared = SandboxScanner()
@@ -24,6 +25,8 @@ final class SandboxScanner {
     private var cachedMessages: [SandboxMessage] = []
     private var cachedApps: [SandboxApp] = []
     private var lastAppsScanAt: Date?
+    private var cachedAppScreens: [AppScreenSnapshot] = []
+    private var lastAppScreensScanAt: Date?
 
     private static let appRoot = "/private/var/mobile/Containers/Data/Application"
     private static let appGroupRoot = "/private/var/mobile/Containers/Shared/AppGroup"
@@ -132,7 +135,7 @@ final class SandboxScanner {
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
             return finish(
                 status: "unavailable",
-                message: "This build of PhoneWatch has no App Group container. Sign the IPA with the App Groups entitlement (for example with AltStore, SideStore or Feather creating an App Group) to read other apps."
+                message: "This build of PhoneWatch has no App Group container. Sign it with a provisioning profile that includes App Groups (an enterprise In-House profile, or AltStore/SideStore/Feather) to read other apps."
             )
         }
         SandboxBridge.prepare()
@@ -255,6 +258,132 @@ final class SandboxScanner {
         )
         lastResult = data
         return data
+    }
+
+    // MARK: - App switcher snapshots
+
+    /// Reads the most recent app-switcher snapshot each app saved in its container. iOS keeps
+    /// these images under Library/SplashBoard (and sometimes Library/Caches/Snapshots), so the
+    /// sandbox bridge can reach them the same way it reads other apps' databases.
+    func collectAppScreenSnapshots(maxCount: Int = 6, minimumInterval: TimeInterval = 30) async -> [AppScreenSnapshot] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.collectAppScreenSnapshotsLocked(maxCount: maxCount, minimumInterval: minimumInterval))
+            }
+        }
+    }
+
+    private func collectAppScreenSnapshotsLocked(maxCount: Int, minimumInterval: TimeInterval) -> [AppScreenSnapshot] {
+        if minimumInterval > 0, let last = lastAppScreensScanAt,
+           Date().timeIntervalSince(last) < minimumInterval {
+            return cachedAppScreens
+        }
+        guard SandboxBridge.isOperatingSystemSupported,
+              FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
+            return cachedAppScreens
+        }
+        SandboxBridge.prepare()
+        guard SandboxBridge.isAvailable else { return cachedAppScreens }
+
+        struct Candidate {
+            let id: String
+            let appName: String
+            let bundleID: String?
+            let capturedAt: Date
+            let data: Data
+        }
+
+        let containers = containersLocked().filter { $0.kind == .app }
+        let ownID = URL(fileURLWithPath: NSHomeDirectory()).lastPathComponent
+        var candidates: [Candidate] = []
+
+        for container in containers {
+            if container.id == ownID { continue }
+            do {
+                try SandboxBridge.withAccess(to: container.path) { root in
+                    let bundleID = self.resolveBundleID(root: root)
+                    if bundleID == "com.phonewatch.monitor" { return }
+                    guard let newest = self.newestSnapshotImage(in: root) else { return }
+                    let worstDate = candidates.map { $0.capturedAt }.min() ?? .distantPast
+                    if candidates.count >= maxCount, newest.modifiedAt <= worstDate { return }
+                    guard let data = try? Data(contentsOf: newest.url),
+                          !data.isEmpty,
+                          data.count <= Self.maxSnapshotImageBytes else { return }
+                    let entry = Candidate(
+                        id: String("\(bundleID ?? container.id)".prefix(120)),
+                        appName: Self.displayName(for: bundleID, containerPath: container.path),
+                        bundleID: bundleID,
+                        capturedAt: newest.modifiedAt,
+                        data: data
+                    )
+                    if let bundleID {
+                        candidates.removeAll { $0.bundleID == bundleID }
+                    }
+                    candidates.append(entry)
+                    candidates.sort { $0.capturedAt > $1.capturedAt }
+                    if candidates.count > maxCount {
+                        candidates.removeLast(candidates.count - maxCount)
+                    }
+                }
+            } catch {
+                continue
+            }
+        }
+
+        let screens = candidates.compactMap { candidate -> AppScreenSnapshot? in
+            guard let jpeg = ScreenCapture.thumbnailJPEG(from: candidate.data) else { return nil }
+            return AppScreenSnapshot(
+                id: candidate.id,
+                appName: candidate.appName,
+                bundleID: candidate.bundleID,
+                capturedAt: candidate.capturedAt,
+                width: jpeg.width,
+                height: jpeg.height,
+                dataUrl: jpeg.dataUrl
+            )
+        }
+        cachedAppScreens = screens
+        lastAppScreensScanAt = Date()
+        return screens
+    }
+
+    private struct SnapshotImageCandidate {
+        let url: URL
+        let modifiedAt: Date
+    }
+
+    private static let maxSnapshotImageBytes = 8_000_000
+    private static let snapshotExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "heif"]
+
+    private func newestSnapshotImage(in root: URL) -> SnapshotImageCandidate? {
+        let fm = FileManager.default
+        let roots = [
+            root.appendingPathComponent("Library/SplashBoard/Snapshots", isDirectory: true),
+            root.appendingPathComponent("Library/Caches/Snapshots", isDirectory: true)
+        ]
+        var best: SnapshotImageCandidate?
+        var stack: [(URL, Int)] = roots.map { ($0, 0) }
+        var visited = 0
+        while let (directory, depth) = stack.popLast() {
+            guard depth <= 3, visited < 120 else { continue }
+            guard let entries = try? fm.contentsOfDirectory(atPath: directory.path) else { continue }
+            for name in entries {
+                visited += 1
+                if visited > 140 { break }
+                if name.hasPrefix(".") { continue }
+                let full = directory.appendingPathComponent(name)
+                guard let info = Self.fileInfo(at: full.path) else { continue }
+                if info.isDirectory {
+                    stack.append((full, depth + 1))
+                } else if info.isRegular, info.size >= 1024,
+                          Self.snapshotExtensions.contains(full.pathExtension.lowercased()) {
+                    if best == nil || info.modifiedAt > best!.modifiedAt {
+                        best = SnapshotImageCandidate(url: full, modifiedAt: info.modifiedAt)
+                    }
+                }
+            }
+        }
+        return best
     }
 
     // MARK: - Containers
