@@ -3,6 +3,7 @@
 PhoneWatch turns two iPhones into a private monitoring pair. Install it on the phone you want to keep an eye on, choose **Monitor this phone**, and share the 8-character pairing code. On your main phone, choose **View another phone** and enter that code. The same live dashboard is available in any browser.
 
 **Web dashboard:** https://phonewatch-api.phonewatch-rio.workers.dev
+**Source & IPA releases:** https://github.com/1446525/PhoneWatchApp · [latest unsigned IPA](https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa)
 
 ## What you can see
 
@@ -19,9 +20,9 @@ iOS does not allow third-party apps to read Safari history or other apps' screen
 
 ## Installing the iPhone app
 
-Every push to `main` builds an **unsigned IPA** on GitHub Actions:
+Every push to `main` builds an **unsigned IPA** on GitHub Actions (the repository is public, so macOS runner minutes are free):
 
-1. Open the repository's **Releases** page and download `PhoneWatch-unsigned.ipa` from the rolling **PhoneWatch latest build** pre-release (or download the `PhoneWatch-unsigned-ipa` artifact from the latest Actions run).
+1. Download `PhoneWatch-unsigned.ipa` directly from the rolling pre-release: https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa (or from the Releases page / latest Actions artifact).
 2. Sign and install it with AltStore, Sideloadly, Feather, or any tool that signs an IPA with your own Apple ID. Free Apple IDs need the app re-signed every 7 days.
 3. Requires iOS 18 or later. No Apple signing certificate or paid developer account is needed to build; signing happens on your device's sideloading tool.
 
