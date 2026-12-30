@@ -50,7 +50,7 @@ A pairing code is the only secret needed to view a phone. Treat it like a passwo
 | `PUT` | `/v1/devices/:id/snapshot` | Push a snapshot (Bearer device secret) |
 | `GET` | `/v1/view/:code` | Fetch device info + latest snapshot for a pairing code |
 
-Backend source lives in `backend/` (`worker.js`, `site.js`, `site.html`, `schema.sql`). The live Worker serves the page in `backend/site.html`.
+Backend source lives in `backend/` (`worker.js`, `site.html`, `build-site.mjs`, `schema.sql`). The live Worker serves the page in `backend/site.html`. To change the web dashboard, edit `backend/site.html`, run `node backend/build-site.mjs` to regenerate the Worker's `site.js` module, and deploy `worker.js` with `site.js`.
 
 ## Project layout
 
