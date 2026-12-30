@@ -69,4 +69,4 @@ backend/                    Cloudflare Worker API and web dashboard
 
 ## Build locally / CI
 
-The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15`, packages `Payload/PhoneWatch.app` into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag.
+The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15-intel`, packages `Payload/PhoneWatch.app` into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag.
