@@ -104,10 +104,11 @@ struct MonitorShareView: View {
             }
             syncCard
             quickStats
+            screenTimeCard
             locationCard
             InfoNote(
                 icon: "info.circle.fill",
-                text: "Screen time and websites cover PhoneWatch and its browser, since iPhones keep other apps' activity private. Location keeps updating in the background while sharing is on."
+                text: "PhoneWatch asks for Screen Time access to use Apple's Screen Time framework. Tracked time and websites in this version come from PhoneWatch and its built-in browser; location keeps updating in the background while sharing is on."
             )
             stopButton
         }
@@ -312,6 +313,105 @@ struct MonitorShareView: View {
     }
 
     @ViewBuilder
+    private var screenTimeCard: some View {
+        let state = monitor.screenTimeAccess
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(screenTimeTint(state))
+                    .frame(width: 40, height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(screenTimeTint(state).opacity(0.12))
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Screen Time access")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color.pwText)
+                    Text(screenTimeStatusText(state))
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Color.pwSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                if state == .approved {
+                    PWInfoChip(text: "Allowed", tint: .pwMint)
+                        .padding(.top, 2)
+                }
+            }
+
+            if let error = monitor.screenTimeAccessError, state != .approved {
+                Text(error)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(hex: 0xFFE1B5))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.pwAmber.opacity(0.1))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.pwAmber.opacity(0.25), lineWidth: 1)
+                    )
+            }
+
+            if state != .approved {
+                Button {
+                    Task { await monitor.requestScreenTimeAccess() }
+                } label: {
+                    if monitor.screenTimeRequestInProgress {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .tint(Color.pwMintInk)
+                            Text("Waiting for iOS…")
+                        }
+                    } else {
+                        Label("Allow Screen Time", systemImage: "hourglass")
+                    }
+                }
+                .buttonStyle(PWPrimaryButtonStyle())
+                .disabled(monitor.screenTimeRequestInProgress)
+
+                if state == .denied || monitor.screenTimeAccessError != nil {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Label("Open Settings", systemImage: "gearshape.fill")
+                    }
+                    .buttonStyle(PWSecondaryButtonStyle())
+                }
+            }
+        }
+        .pwCard(padding: 18, radius: 22)
+    }
+
+    private func screenTimeTint(_ state: ScreenTimeAccessState) -> Color {
+        switch state {
+        case .approved: return .pwMint
+        case .denied: return .pwAmber
+        case .notDetermined: return .pwBlue
+        }
+    }
+
+    private func screenTimeStatusText(_ state: ScreenTimeAccessState) -> String {
+        switch state {
+        case .approved:
+            return "Allowed. PhoneWatch can use Apple's Screen Time framework on this phone."
+        case .notDetermined:
+            return "Allow Screen Time so PhoneWatch can ask Apple's Screen Time framework to monitor usage on this phone."
+        case .denied:
+            return "Screen Time access is off. Allow PhoneWatch to use Screen Time to start monitoring."
+        }
+    }
+
+    @ViewBuilder
     private var locationCard: some View {
         let status = monitor.locationStatus
         VStack(alignment: .leading, spacing: 14) {
@@ -487,7 +587,7 @@ private struct MonitorSetupView: View {
                     .foregroundStyle(Color.pwSecondary)
                 FeatureRow(icon: "battery.75percent", title: "Battery & charging", detail: "Level, charging state and Low Power Mode.")
                 FeatureRow(icon: "location.fill", title: "Location", detail: "Where this phone is, updated in the background.")
-                FeatureRow(icon: "hourglass", title: "Screen time", detail: "Time spent in PhoneWatch and its browser.")
+                FeatureRow(icon: "hourglass", title: "Screen time", detail: "Apple's Screen Time permission is requested when you start.")
                 FeatureRow(icon: "globe", title: "Websites visited", detail: "Pages opened in PhoneWatch's built-in browser.")
                 FeatureRow(icon: "iphone.gen3", title: "Device details", detail: "Storage, network, iOS version and device health.")
             }
@@ -529,7 +629,7 @@ private struct MonitorSetupView: View {
 
             InfoNote(
                 icon: "lock.shield.fill",
-                text: "Your data is sent over HTTPS and is only visible to someone who has your pairing code. iOS may ask for location access next."
+                text: "Your data is sent over HTTPS and is only visible to someone who has your pairing code. iOS will ask for Screen Time access, then location access next."
             )
         }
         .onAppear {

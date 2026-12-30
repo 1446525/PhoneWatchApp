@@ -8,6 +8,7 @@ import UIKit
 import CoreLocation
 import Network
 import Combine
+import FamilyControls
 
 @MainActor
 final class MonitorEngine: NSObject, ObservableObject {
@@ -26,6 +27,9 @@ final class MonitorEngine: NSObject, ObservableObject {
     @Published private(set) var thermalState: ProcessInfo.ThermalState = .nominal
     @Published private(set) var networkInfo = NetworkInfo(interface: "none", isConnected: false, isExpensive: false, isConstrained: false)
     @Published private(set) var locationStatus: CLAuthorizationStatus = .notDetermined
+    @Published private(set) var screenTimeAccess: ScreenTimeAccessState = .notDetermined
+    @Published private(set) var screenTimeRequestInProgress = false
+    @Published var screenTimeAccessError: String?
     @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var lastSnapshot: Snapshot?
     @Published private(set) var isRegistering = false
@@ -72,8 +76,45 @@ final class MonitorEngine: NSObject, ObservableObject {
         startNetworkMonitor()
 
         locationStatus = locationManager.authorizationStatus
+        screenTimeAccess = currentScreenTimeAccess()
         if registration != nil {
             startLocationUpdatesIfPermitted()
+        }
+    }
+
+    // MARK: - Screen Time access
+
+    private func currentScreenTimeAccess() -> ScreenTimeAccessState {
+        switch AuthorizationCenter.shared.authorizationStatus {
+        case .approved:
+            return .approved
+        case .denied:
+            return .denied
+        case .notDetermined:
+            return .notDetermined
+        @unknown default:
+            return .notDetermined
+        }
+    }
+
+    /// Asks iOS for Screen Time (Family Controls) access for this individual device.
+    func requestScreenTimeAccess() async {
+        let current = currentScreenTimeAccess()
+        screenTimeAccess = current
+        guard current != .approved, !screenTimeRequestInProgress else { return }
+
+        screenTimeRequestInProgress = true
+        screenTimeAccessError = nil
+        defer { screenTimeRequestInProgress = false }
+
+        do {
+            try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
+            screenTimeAccess = currentScreenTimeAccess()
+        } catch {
+            screenTimeAccess = currentScreenTimeAccess()
+            if screenTimeAccess != .approved {
+                screenTimeAccessError = "Screen Time access wasn't granted. Tap Allow Screen Time to try again, or check PhoneWatch in Settings."
+            }
         }
     }
 
@@ -158,6 +199,7 @@ final class MonitorEngine: NSObject, ObservableObject {
             sampleMetrics()
             beginForegroundSession()
             save()
+            await requestScreenTimeAccess()
             requestLocationAccess()
             await syncNow()
             BackgroundRefresh.shared.schedule()

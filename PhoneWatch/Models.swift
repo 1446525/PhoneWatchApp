@@ -12,6 +12,13 @@ enum DeviceRole: String, Codable {
     case viewer
 }
 
+/// Mirrors Apple's FamilyControls authorization without leaking that framework into views.
+enum ScreenTimeAccessState: String {
+    case notDetermined
+    case approved
+    case denied
+}
+
 // MARK: - API payloads
 
 struct DeviceRegistration: Codable, Equatable {
