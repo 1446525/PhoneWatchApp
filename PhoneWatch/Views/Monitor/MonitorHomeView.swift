@@ -5,6 +5,7 @@
 
 import SwiftUI
 import UIKit
+import CoreLocation
 
 struct MonitorHomeView: View {
     @EnvironmentObject private var monitor: MonitorEngine
