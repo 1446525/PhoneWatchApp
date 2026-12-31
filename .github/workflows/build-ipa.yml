@@ -59,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish rolling pre-release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,8 +67,8 @@ jobs:
           IPA="$RUNNER_TEMP/PhoneWatch-unsigned.ipa"
           NOTES="Automatic unsigned IPA build from commit \`$GITHUB_SHA\` ($(date -u +%Y-%m-%dT%H:%MZ)). Download PhoneWatch-unsigned.ipa and sign it with AltStore, Sideloadly, or Feather using your own Apple ID."
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --prerelease --title "PhoneWatch latest build" --notes "$NOTES"
+            gh release create "$TAG" --title "PhoneWatch IPA" --notes "$NOTES"
           else
-            gh release edit "$TAG" --notes "$NOTES"
+            gh release edit "$TAG" --title "PhoneWatch IPA" --prerelease=false --notes "$NOTES"
           fi
           gh release upload "$TAG" "$IPA" --clobber
