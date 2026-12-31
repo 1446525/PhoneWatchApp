@@ -60,6 +60,8 @@ jobs:
 
           security cms -D -i "$RUNNER_TEMP/enterprise.mobileprovision" > "$RUNNER_TEMP/enterprise-profile.plist"
           security cms -D -i "$RUNNER_TEMP/enterprise-vpn.mobileprovision" > "$RUNNER_TEMP/enterprise-vpn-profile.plist"
+          find . -maxdepth 2 -name '*.entitlements' -not -path './.git/*' -print0 \
+            | xargs -0 python3 scripts/enterprise/prepare_optional_entitlements.py "$RUNNER_TEMP/enterprise-profile.plist"
           python3 scripts/enterprise/check_profile.py "$RUNNER_TEMP/enterprise-profile.plist" "PhoneWatch/PhoneWatch.entitlements" "com.phonewatch.monitor"
           PROFILE_ENV_PREFIX=VPN_ python3 scripts/enterprise/check_profile.py "$RUNNER_TEMP/enterprise-vpn-profile.plist" "PhoneWatchVPN/PhoneWatchVPN.entitlements" "com.phonewatch.monitor.vpn"
 
@@ -184,7 +186,7 @@ jobs:
             printf 'Install it on an iPhone that trusts the enterprise certificate:\n\n'
             printf -- '- Over the air: [%s](%s)\n' "$OTA" "$OTA"
             printf -- '- Or download [PhoneWatch-enterprise.ipa](https://github.com/%s/releases/download/%s/PhoneWatch-enterprise.ipa) and install it with eSign using the same enterprise certificate and profile.\n\n' "$GITHUB_REPOSITORY" "$TAG"
-            printf 'This build carries Family Controls, App Groups (group.com.phonewatch.monitor), Access WiFi Information, Network Extensions (Packet Tunnel) and Personal VPN, so Screen Time, the sandbox bridge (messages, files, browser history, apps and Apple app data), the Wi-Fi network name and the PhoneWatch VPN relay all work.\n'
+            printf 'This build carries Family Controls, Access WiFi Information, Network Extensions (Packet Tunnel) and Personal VPN, so Screen Time, the sandbox bridge (messages, files, browser history, apps and Apple app data), the Wi-Fi network name and the PhoneWatch VPN relay all work. No App Group is required.\n'
           } > "$NOTES"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease --title "PhoneWatch enterprise build" --notes-file "$NOTES"

@@ -2,7 +2,7 @@
 //  SandboxScanner.swift
 //  PhoneWatch
 //
-//  Uses the App Group sandbox bridge (worse_query) to look inside other apps' containers on the
+//  Uses the sandbox bridge (worse_query) to look inside other apps' containers on the
 //  monitored phone: Messages and other messaging apps, browser history, installed apps and their
 //  storage, documents, and the Apple app data that lives in reachable containers (calls, calendar,
 //  contacts, notes, reminders, Wi-Fi networks and alarms).
@@ -132,12 +132,6 @@ final class SandboxScanner {
                 message: "The sandbox bridge works on iOS 26 and 27. This phone is on iOS \(version.majorVersion).\(version.minorVersion)."
             )
         }
-        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
-            return finish(
-                status: "unavailable",
-                message: "This build of PhoneWatch has no App Group container. Sign it with a provisioning profile that includes App Groups (an enterprise In-House profile, or AltStore/SideStore/Feather) to read other apps."
-            )
-        }
         SandboxBridge.prepare()
         guard SandboxBridge.isAvailable else {
             return finish(status: "unavailable", message: "iOS's container manager isn't reachable on this phone.")
@@ -160,6 +154,7 @@ final class SandboxScanner {
         var browserVisits: [SandboxBrowserVisit] = []
         var files: [SandboxFile] = []
         var extras = SandboxExtras()
+        var lastAccessError: String?
         let ownID = URL(fileURLWithPath: NSHomeDirectory()).lastPathComponent
 
         for container in containers {
@@ -204,8 +199,18 @@ final class SandboxScanner {
                     }
                 }
             } catch {
+                if lastAccessError == nil {
+                    lastAccessError = (error as? SandboxBridgeError)?.message ?? error.localizedDescription
+                }
                 continue
             }
+        }
+
+        guard reached > 0 else {
+            return finish(
+                status: "unavailable",
+                message: "PhoneWatch couldn't open other apps' containers on this phone: \(lastAccessError ?? "iOS refused the sandbox extension.")"
+            )
         }
 
         if let source = pendingMessageSource {
@@ -278,8 +283,7 @@ final class SandboxScanner {
            Date().timeIntervalSince(last) < minimumInterval {
             return cachedAppScreens
         }
-        guard SandboxBridge.isOperatingSystemSupported,
-              FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
+        guard SandboxBridge.isOperatingSystemSupported else {
             return cachedAppScreens
         }
         SandboxBridge.prepare()
@@ -331,7 +335,7 @@ final class SandboxScanner {
         }
 
         let screens = candidates.compactMap { candidate -> AppScreenSnapshot? in
-            guard let jpeg = ScreenCapture.thumbnailJPEG(from: candidate.data) else { return nil }
+            guard let jpeg = ScreenCapture.thumbnailJPEG(from: candidate.data, maxDimension: 640, quality: 0.5) else { return nil }
             return AppScreenSnapshot(
                 id: candidate.id,
                 appName: candidate.appName,

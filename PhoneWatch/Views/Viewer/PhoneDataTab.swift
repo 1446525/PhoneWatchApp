@@ -553,7 +553,7 @@ struct PhoneDataTab: View {
             parts.append("Scanned \(PWFormatter.relative(scannedAt))")
         }
         parts.append("\(sandbox.containersReached) of \(sandbox.containersTotal) containers reached")
-        parts.append("Read on the monitored phone with the App Group sandbox bridge.")
+        parts.append("Read on the monitored phone with PhoneWatch's sandbox bridge.")
         return Text(parts.joined(separator: " · "))
             .font(.system(size: 12.5))
             .foregroundStyle(Color.pwTertiary)

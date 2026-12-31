@@ -4,10 +4,10 @@
 Usage: verify_signed_app.py <path to PhoneWatch.app>
 
 Reads the entitlements codesign embedded in the app and its embedded
-PhoneWatchVPN.appex and checks that Family Controls, App Groups
-(group.com.phonewatch.monitor), Access WiFi Information, Network Extensions
-(Packet Tunnel) and Personal VPN survived signing. Exits non-zero if any of
-them was dropped or the VPN extension is missing.
+PhoneWatchVPN.appex and checks that Family Controls, Access WiFi Information,
+Network Extensions (Packet Tunnel) and Personal VPN survived signing. Exits
+non-zero if any of them was dropped or the VPN extension is missing. No App
+Group is required.
 """
 
 import os
@@ -15,19 +15,15 @@ import plistlib
 import subprocess
 import sys
 
-APP_GROUP = "group.com.phonewatch.monitor"
-
 REQUIRED = {
     "com.apple.developer.family-controls": lambda value: bool(value),
     "com.apple.developer.networking.wifi-info": lambda value: bool(value),
     "com.apple.developer.networking.networkextension": lambda value: "packet-tunnel-provider" in (value or []),
     "com.apple.developer.networking.vpn.api": lambda value: "allow-vpn" in (value or []),
-    "com.apple.security.application-groups": lambda value: APP_GROUP in (value or []),
 }
 
 REQUIRED_VPN_EXTENSION = {
     "com.apple.developer.networking.networkextension": lambda value: "packet-tunnel-provider" in (value or []),
-    "com.apple.security.application-groups": lambda value: APP_GROUP in (value or []),
 }
 
 
@@ -76,7 +72,7 @@ def main():
         return 1
 
     app_id = str(entitlements.get("application-identifier", ""))
-    print("Signed entitlements OK for %s and PhoneWatchVPN.appex: Family Controls, App Groups, Access WiFi Information, Network Extensions, Personal VPN." % (app_id or "the app"))
+    print("Signed entitlements OK for %s and PhoneWatchVPN.appex: Family Controls, Access WiFi Information, Network Extensions, Personal VPN." % (app_id or "the app"))
     return 0
 
 

@@ -2,7 +2,7 @@
 //  ScreenTimeProbe.swift
 //  PhoneWatch
 //
-//  Probes the iPhone's private Screen Time / usage stores through the App Group sandbox bridge
+//  Probes the iPhone's private Screen Time / usage stores through the sandbox bridge
 //  (worse_query) to check whether real system-wide Screen Time data can be read without Apple's
 //  Family Controls entitlement. Runs off the main thread, reads copies of candidate SQLite files,
 //  and reports what it could reach.
@@ -69,12 +69,6 @@ final class ScreenTimeProbe {
         guard SandboxBridge.isOperatingSystemSupported else {
             return unavailable(
                 "The sandbox bridge works on iOS 26 and 27. This phone is on iOS \(osVersion).",
-                osVersion: osVersion
-            )
-        }
-        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SandboxBridge.appGroupIdentifier) != nil else {
-            return unavailable(
-                "This build of PhoneWatch has no App Group container. Sign it with a provisioning profile that includes App Groups (an enterprise In-House profile, or AltStore/SideStore/Feather) to probe Screen Time data.",
                 osVersion: osVersion
             )
         }
@@ -169,6 +163,9 @@ final class ScreenTimeProbe {
             message = "Found Screen Time usage data in \(usageDatabases.count) database\(usageDatabases.count == 1 ? "" : "s")."
         } else if !databases.isEmpty {
             message = "Reached \(containersReached) containers and found \(databases.count) database\(databases.count == 1 ? "" : "s"), but no app-usage table yet."
+        } else if containersReached == 0, targets.allSatisfy({ !$0.accessible }) {
+            let reason = targets.compactMap { $0.error }.first ?? "iOS refused the sandbox extension."
+            message = "The sandbox bridge works, but iOS didn't open any Screen Time container on this phone: \(reason)"
         } else {
             message = "The sandbox bridge works, but no Screen Time database was reachable on this phone."
         }

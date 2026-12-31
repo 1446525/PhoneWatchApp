@@ -4,11 +4,12 @@
 Usage: check_profile.py <profile.plist> <entitlements.plist> <bundle-id>
 
 Exits non-zero with a readable list when the profile can't back every feature
-the target declares (Family Controls, App Groups, Access WiFi Information,
-Network Extensions, Personal VPN, and anything else added to the entitlements
-later). When GITHUB_ENV is set, writes PROFILE_UUID, PROFILE_NAME and TEAM_ID
-for the following CI steps; set PROFILE_ENV_PREFIX (for example VPN_) to write
-prefixed variables instead, so a second profile does not overwrite the first.
+the target declares (Family Controls, Access WiFi Information, Network
+Extensions, Personal VPN, and anything else added to the entitlements later).
+No App Group is required. When GITHUB_ENV is set, writes PROFILE_UUID,
+PROFILE_NAME and TEAM_ID for the following CI steps; set PROFILE_ENV_PREFIX
+(for example VPN_) to write prefixed variables instead, so a second profile
+does not overwrite the first.
 """
 
 import datetime
@@ -74,9 +75,8 @@ def main():
     if problems:
         problems.append(
             "Enable the missing capabilities on the App ID %s in Certificates, Identifiers & Profiles "
-            "(Family Controls, App Groups with group.com.phonewatch.monitor, Access WiFi Information, "
-            "Network Extensions with Packet Tunnel, Personal VPN), regenerate the In-House provisioning "
-            "profile, and update the matching repository secret."
+            "(Family Controls, Access WiFi Information, Network Extensions with Packet Tunnel, Personal VPN), "
+            "regenerate the In-House provisioning profile, and update the matching repository secret."
             % bundle_id
         )
         fail(problems)
