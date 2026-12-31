@@ -63,12 +63,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="latest-build"
           IPA="$RUNNER_TEMP/PhoneWatch-unsigned.ipa"
-          NOTES="Automatic unsigned IPA build from commit \`$GITHUB_SHA\` ($(date -u +%Y-%m-%dT%H:%MZ)). Download PhoneWatch-unsigned.ipa and sign it with AltStore, Sideloadly, or Feather using your own Apple ID."
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "PhoneWatch IPA" --notes "$NOTES"
-          else
-            gh release edit "$TAG" --title "PhoneWatch IPA" --prerelease=false --notes "$NOTES"
+          NOTES="PhoneWatch unsigned IPA built from commit \`$GITHUB_SHA\` ($(date -u +%Y-%m-%dT%H:%MZ)). Download PhoneWatch-unsigned.ipa and sign it with AltStore, Sideloadly, or Feather using your own Apple ID."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+            sleep 2
           fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "PhoneWatch IPA" --notes "$NOTES"
           gh release upload "$TAG" "$IPA" --clobber
