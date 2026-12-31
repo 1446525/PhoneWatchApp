@@ -25,12 +25,13 @@ jobs:
           CERT: ${{ secrets.ENTERPRISE_CERT_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.ENTERPRISE_CERT_PASSWORD }}
           PROFILE: ${{ secrets.ENTERPRISE_PROVISIONING_PROFILE_BASE64 }}
+          VPN_PROFILE: ${{ secrets.ENTERPRISE_VPN_PROVISIONING_PROFILE_BASE64 }}
         run: |
-          if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$PROFILE" ]; then
+          if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$PROFILE" ] && [ -n "$VPN_PROFILE" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Enterprise signing skipped::Add ENTERPRISE_CERT_P12_BASE64, ENTERPRISE_CERT_PASSWORD and ENTERPRISE_PROVISIONING_PROFILE_BASE64 to the repository secrets to build an enterprise-signed IPA with every monitoring entitlement."
+            echo "::notice title=Enterprise signing skipped::Add ENTERPRISE_CERT_P12_BASE64, ENTERPRISE_CERT_PASSWORD, ENTERPRISE_PROVISIONING_PROFILE_BASE64 and ENTERPRISE_VPN_PROVISIONING_PROFILE_BASE64 to the repository secrets to build an enterprise-signed IPA with every monitoring entitlement."
           fi
 
       - name: Install enterprise certificate and provisioning profile
@@ -39,6 +40,7 @@ jobs:
           CERT_BASE64: ${{ secrets.ENTERPRISE_CERT_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.ENTERPRISE_CERT_PASSWORD }}
           PROFILE_BASE64: ${{ secrets.ENTERPRISE_PROVISIONING_PROFILE_BASE64 }}
+          VPN_PROFILE_BASE64: ${{ secrets.ENTERPRISE_VPN_PROVISIONING_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
           KEYCHAIN_PATH="$RUNNER_TEMP/PhoneWatch-enterprise.keychain-db"
@@ -47,6 +49,7 @@ jobs:
 
           printf '%s' "$CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/enterprise.p12"
           printf '%s' "$PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/enterprise.mobileprovision"
+          printf '%s' "$VPN_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/enterprise-vpn.mobileprovision"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -56,11 +59,15 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
 
           security cms -D -i "$RUNNER_TEMP/enterprise.mobileprovision" > "$RUNNER_TEMP/enterprise-profile.plist"
+          security cms -D -i "$RUNNER_TEMP/enterprise-vpn.mobileprovision" > "$RUNNER_TEMP/enterprise-vpn-profile.plist"
           python3 scripts/enterprise/check_profile.py "$RUNNER_TEMP/enterprise-profile.plist" "PhoneWatch/PhoneWatch.entitlements" "com.phonewatch.monitor"
+          PROFILE_ENV_PREFIX=VPN_ python3 scripts/enterprise/check_profile.py "$RUNNER_TEMP/enterprise-vpn-profile.plist" "PhoneWatchVPN/PhoneWatchVPN.entitlements" "com.phonewatch.monitor.vpn"
 
           PROFILE_UUID=$(plutil -extract UUID raw -o - "$RUNNER_TEMP/enterprise-profile.plist")
+          VPN_PROFILE_UUID=$(plutil -extract UUID raw -o - "$RUNNER_TEMP/enterprise-vpn-profile.plist")
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$RUNNER_TEMP/enterprise.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          cp "$RUNNER_TEMP/enterprise-vpn.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$VPN_PROFILE_UUID.mobileprovision"
 
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/"/ {print $2; exit}')
           if [ -z "$IDENTITY" ]; then
@@ -68,8 +75,10 @@ jobs:
             exit 1
           fi
           echo "IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "VPN_PROFILE_UUID=$VPN_PROFILE_UUID" >> "$GITHUB_ENV"
           echo "Signing identity: $IDENTITY"
           echo "Provisioning profile: $PROFILE_UUID"
+          echo "VPN provisioning profile: $VPN_PROFILE_UUID"
 
       - name: Build archive (enterprise signed)
         if: steps.secrets.outputs.enabled == 'true'
@@ -84,11 +93,11 @@ jobs:
             -archivePath "$RUNNER_TEMP/PhoneWatch.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             IPHONEOS_DEPLOYMENT_TARGET=18.0 \
-            CODE_SIGN_ENTITLEMENTS=PhoneWatch/PhoneWatch.entitlements \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CODE_SIGN_IDENTITY="$IDENTITY" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            PHONEWATCH_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            PHONEWATCH_VPN_PROFILE_SPECIFIER="$VPN_PROFILE_UUID" \
             OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH" \
             archive
 
@@ -175,7 +184,7 @@ jobs:
             printf 'Install it on an iPhone that trusts the enterprise certificate:\n\n'
             printf -- '- Over the air: [%s](%s)\n' "$OTA" "$OTA"
             printf -- '- Or download [PhoneWatch-enterprise.ipa](https://github.com/%s/releases/download/%s/PhoneWatch-enterprise.ipa) and install it with eSign using the same enterprise certificate and profile.\n\n' "$GITHUB_REPOSITORY" "$TAG"
-            printf 'This build carries Family Controls, App Groups (group.com.phonewatch.monitor) and Access WiFi Information, so Screen Time, the sandbox bridge (messages, files, browser history, apps and Apple app data) and the Wi-Fi network name all work.\n'
+            printf 'This build carries Family Controls, App Groups (group.com.phonewatch.monitor), Access WiFi Information, Network Extensions (Packet Tunnel) and Personal VPN, so Screen Time, the sandbox bridge (messages, files, browser history, apps and Apple app data), the Wi-Fi network name and the PhoneWatch VPN relay all work.\n'
           } > "$NOTES"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease --title "PhoneWatch enterprise build" --notes-file "$NOTES"

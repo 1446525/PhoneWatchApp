@@ -13,6 +13,7 @@ PhoneWatch turns two iPhones into a private monitoring pair. Install it on the p
 - **Screen Time access** — the monitored phone asks for Apple's Screen Time (Family Controls) permission when monitoring starts, with controls in the admin area to request it again or open Settings.
 - **Websites visited** — pages opened in PhoneWatch's built-in browser, with title, domain, path and time, grouped by day.
 - **DNS blocking** — block up to 50 domains from the web dashboard without a DNS server, VPN, or DNS profile. The paired phone receives the list on its next sync and applies it through Apple's Screen Time web content filter (`ManagedSettingsStore.webContent.blockedByFilter`), with PhoneWatch's built-in browser enforcing the same list locally. Blocking outside PhoneWatch (Safari and WebKit apps) needs Screen Time access on the paired phone; its DNS and network settings are never changed. Subdomains of a blocked domain are blocked too.
+- **PhoneWatch VPN** — an on-device VPN extension (`PhoneWatchVPN`, a Packet Tunnel Provider) with a switch in the monitored phone's admin area (code **2580**): **Turn on / Turn off VPN** and **Limit internet speed**. The extension runs a local HTTP/HTTPS relay on `127.0.0.1:18080` and points the system proxy at it, so Safari and URLSession apps are relayed through the phone itself; other traffic (raw sockets, QUIC, apps that ignore the system proxy) bypasses the tunnel. With **Limit internet speed** on, relayed bytes are paced to about 12 KB/s per connection so background sync gets room to run, like a telemetry trickle; turn it off for full speed. Turning the VPN on follows iOS's one-time "Allow VPN configurations" prompt. Turning it off restores normal traffic immediately; if a site stops loading while it is on, switch the VPN off.
 - **Remote screen view** — the web dashboard and the viewer app can view the monitored phone's screen remotely. The monitored phone captures the screen PhoneWatch is showing (including its built-in browser page) while the app is open, uploads it over HTTPS, and answers **Capture screen** or **Live view** requests (live refreshes every few seconds while PhoneWatch stays open). Next to it, recent app screens come from the app-switcher snapshots iOS saves in each app's container (`Library/SplashBoard/Snapshots`), read with the sandbox bridge.
 - **Camera roll previews** — thumbnails of the 12 most recent photos from the monitored phone's photo library, with a full-screen viewer in the main app and a lightbox on the web dashboard.
 - **Wi-Fi & Bluetooth** — the current Wi-Fi network name (Access WiFi Information entitlement) and nearby Bluetooth Low Energy devices the phone can discover, plus the Bluetooth radio state.
@@ -48,33 +49,35 @@ Every push to `main` builds an **unsigned IPA** on GitHub Actions (the repositor
 
 1. Download `PhoneWatch-unsigned.ipa` directly from the rolling pre-release: https://github.com/1446525/PhoneWatchApp/releases/download/latest-build/PhoneWatch-unsigned.ipa (or from the Releases page / latest Actions artifact).
 2. Sign and install it with AltStore, Sideloadly, Feather, or any tool that signs an IPA with your own Apple ID. Free Apple IDs need the app re-signed every 7 days. For messages and files, sign with a tool that provisions the App Groups entitlement (AltStore, SideStore or Feather); without it PhoneWatch still works and simply reports the sandbox bridge as unavailable.
-3. Requires iOS 18 or later. No Apple signing certificate or paid developer account is needed to build; signing happens on your device's sideloading tool. The app embeds the `com.apple.developer.family-controls` entitlement for Screen Time; if the Apple ID profile used to sign does not include Family Controls, the app still works and shows Screen Time access as denied in the Share tab.
+3. Requires iOS 18 or later. No Apple signing certificate or paid developer account is needed to build; signing happens on your device's sideloading tool. The app embeds the `com.apple.developer.family-controls` entitlement for Screen Time; if the Apple ID profile used to sign does not include Family Controls, the app still works and shows Screen Time access as denied in the Share tab. The PhoneWatch VPN extension also needs the **Network Extensions** (Packet Tunnel) entitlement on both `com.phonewatch.monitor` and `com.phonewatch.monitor.vpn`, and **Personal VPN** on the app; if the signing tool's profile does not carry them, the VPN card reports the configuration error and the rest of the app still works.
 
 ### Signing with an enterprise certificate
 
-An Apple Developer Enterprise Program **In-House** certificate signs PhoneWatch once for every phone in your organization and carries all of the monitoring entitlements, so none of the free-Apple-ID limits apply: Screen Time (Family Controls) and the system web content filter work, the App Group container exists for the sandbox bridge and the Screen Time probe, and the Wi-Fi network name is shared.
+An Apple Developer Enterprise Program **In-House** certificate signs PhoneWatch once for every phone in your organization and carries all of the monitoring entitlements, so none of the free-Apple-ID limits apply: Screen Time (Family Controls) and the system web content filter work, the App Group container exists for the sandbox bridge and the Screen Time probe, the Wi-Fi network name is shared, and the VPN extension can be provisioned.
 
 What the Apple Developer account needs in Certificates, Identifiers & Profiles:
 
-1. An explicit App ID for `com.phonewatch.monitor` with **Family Controls**, **App Groups** (with the group `group.com.phonewatch.monitor`) and **Access WiFi Information** enabled.
-2. An **In-House** provisioning profile for that App ID, and an Apple Distribution (iPhone Distribution) certificate with its private key exported as a password-protected `.p12`.
+1. An explicit App ID for `com.phonewatch.monitor` with **Family Controls**, **App Groups** (with the group `group.com.phonewatch.monitor`), **Access WiFi Information**, **Network Extensions** (enable **Packet Tunnel**) and **Personal VPN** enabled.
+2. An explicit App ID for `com.phonewatch.monitor.vpn` with **App Groups** (with the group `group.com.phonewatch.monitor`) and **Network Extensions** (enable **Packet Tunnel**) enabled.
+3. An **In-House** provisioning profile for each App ID, and an Apple Distribution (iPhone Distribution) certificate with its private key exported as a password-protected `.p12`.
 
-Add three repository secrets under Settings → Secrets and variables → Actions:
+Add four repository secrets under Settings → Secrets and variables → Actions:
 
 | Secret | Value |
 | --- | --- |
 | `ENTERPRISE_CERT_P12_BASE64` | the `.p12` certificate and private key, base64 encoded (`base64 -i cert.p12`) |
 | `ENTERPRISE_CERT_PASSWORD` | the password for the `.p12` |
-| `ENTERPRISE_PROVISIONING_PROFILE_BASE64` | the In-House `.mobileprovision`, base64 encoded (`base64 -i profile.mobileprovision`) |
+| `ENTERPRISE_PROVISIONING_PROFILE_BASE64` | the In-House `.mobileprovision` for `com.phonewatch.monitor`, base64 encoded (`base64 -i profile.mobileprovision`) |
+| `ENTERPRISE_VPN_PROVISIONING_PROFILE_BASE64` | the In-House `.mobileprovision` for `com.phonewatch.monitor.vpn`, base64 encoded (`base64 -i vpn-profile.mobileprovision`) |
 
-Every push to `main` (or a manual run of **Build enterprise-signed IPA**) then checks that the profile covers every entitlement in `PhoneWatch/PhoneWatch.entitlements` (the workflow fails with the missing capability named if not), archives with manual signing, verifies the signed app's entitlements with `codesign`, and publishes `PhoneWatch-enterprise.ipa` plus an `itms-services` `manifest.plist` on the pre-release tag `latest-enterprise`. Install it over the air from the release link, or import the IPA into eSign and sign it with the same enterprise certificate and profile (in eSign add the `.p12` and `.mobileprovision` under Certificates and sign with that certificate; the signed IPA can also be installed directly). The workflow skips with a notice when the secrets are absent, and the unsigned build keeps working as before.
+Every push to `main` (or a manual run of **Build enterprise-signed IPA**) then checks that each profile covers every entitlement in `PhoneWatch/PhoneWatch.entitlements` and `PhoneWatchVPN/PhoneWatchVPN.entitlements` (the workflow fails with the missing capability named if not), archives with manual signing, verifies the signed app's and extension's entitlements with `codesign`, and publishes `PhoneWatch-enterprise.ipa` plus an `itms-services` `manifest.plist` on the pre-release tag `latest-enterprise`. Install it over the air from the release link, or import the IPA into eSign and sign it with the same enterprise certificate and profiles (in eSign add the `.p12` and both `.mobileprovision` files under Certificates and sign with that certificate; the signed IPA can also be installed directly). The workflow skips with a notice when the secrets are absent, and the unsigned build keeps working as before.
 
-An enterprise build only installs while the certificate and profile are valid, so renew them in the developer portal before they expire and update the two base64 secrets.
+An enterprise build only installs while the certificate and profiles are valid, so renew them in the developer portal before they expire and update the base64 secrets.
 
 ### Pairing steps
 
 1. Install PhoneWatch on the phone to monitor → **Monitor this phone** → name it → **Start monitoring**.
-2. Allow Screen Time, Photos, Location, Bluetooth and Motion access as iOS asks. After setup the app opens as a browser. Tap the **…** menu button and enter **2580** to open the admin area (pairing code, web link, sync, permissions, camera roll, Bluetooth and movement controls). Keep the app installed and allow background activity so battery, location and sync stay fresh.
+2. Allow Screen Time, Photos, Location, Bluetooth and Motion access as iOS asks. After setup the app opens as a browser. Tap the **…** menu button and enter **2580** to open the admin area (pairing code, web link, sync, permissions, camera roll, Bluetooth, movement and PhoneWatch VPN controls). Keep the app installed and allow background activity so battery, location and sync stay fresh.
 3. On the main phone, install the same IPA → **View another phone** → enter the pairing code from the monitored phone's admin area.
 4. Or open https://phonewatch-api.phonewatch-rio.workers.dev and enter the same code. To stop sharing, use **Stop monitoring** on the web dashboard (confirm the prompt); the pairing and shared photos are removed.
 
@@ -82,7 +85,7 @@ A pairing code is the only secret needed to view a phone. Treat it like a passwo
 
 ## Architecture
 
-- **App** — SwiftUI for iOS 18+ (built with Xcode 26 project format), CoreLocation for background location, FamilyControls for Screen Time authorization, Photos for camera roll previews, CoreBluetooth for nearby BLE devices, CoreMotion for movement activity, NetworkExtension for the Wi-Fi network name, WKWebView for the monitored browser, BackgroundTasks for periodic refresh, Network.framework for connection state.
+- **App** — SwiftUI for iOS 18+ (built with Xcode 26 project format), CoreLocation for background location, FamilyControls for Screen Time authorization, Photos for camera roll previews, CoreBluetooth for nearby BLE devices, CoreMotion for movement activity, NetworkExtension for the Wi-Fi network name and the PhoneWatch VPN packet tunnel, WKWebView for the monitored browser, BackgroundTasks for periodic refresh, Network.framework for connection state and the VPN relay.
 - **Backend** — Cloudflare Worker `phonewatch-api` at `https://phonewatch-api.phonewatch-rio.workers.dev` with a D1 SQLite database. It stores one latest snapshot per pairing code and serves the web dashboard from the same origin.
 - **Sync** — The monitored phone registers once and receives a device id + device secret. It pushes snapshots to `PUT /v1/devices/:id/snapshot` using `Authorization: Bearer <deviceSecret>`. The secret is stored only as a SHA-256 hash in D1. Viewers fetch `GET /v1/view/:pairingCode`; no account or sign-in is required.
 
@@ -125,11 +128,13 @@ Backend source lives in `backend/` (`worker.js`, `site.html`, `build-site.mjs`, 
 PhoneWatch/                 SwiftUI app target
   Services/                 APIClient, AppModel, MonitorEngine, BackgroundRefresh
                             SandboxBridge, SandboxScanner, MessagesDatabase (messages & files)
+                            VPNController (VPN configuration + status)
   Views/Monitor/            Share code, setup, built-in browser, local activity
   Views/Viewer/             Pairing, overview, websites, phone data, device + map tabs
   Models.swift              API, snapshot and local persistence models
   Theme.swift               Colors, cards, button styles
   Utilities.swift           Formatters + JSON date handling
+PhoneWatchVPN/              Packet Tunnel Provider extension (local HTTP/HTTPS relay + throttle)
 .github/workflows/          Unsigned IPA build + enterprise-signed IPA build
 scripts/enterprise/         Profile/entitlement checks for the enterprise build
 backend/                    Cloudflare Worker API and web dashboard
@@ -137,4 +142,4 @@ backend/                    Cloudflare Worker API and web dashboard
 
 ## Build locally / CI
 
-The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15-intel`, packages `Payload/PhoneWatch.app` into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag. The `Build enterprise-signed IPA` workflow does the same with manual In-House signing when the enterprise secrets are configured, checking the profile against `PhoneWatch/PhoneWatch.entitlements` before building and the signed app's entitlements afterwards, and publishes the result on the `latest-enterprise` tag.
+The simulator build works with Xcode 26 and deployment target 18.0. The GitHub Actions workflow builds an unsigned archive on `macos-15-intel`, packages `Payload/PhoneWatch.app` (with its embedded `PlugIns/PhoneWatchVPN.appex`) into `PhoneWatch-unsigned.ipa`, uploads it as an artifact, and refreshes the pre-release asset on the `latest-build` tag. The `Build enterprise-signed IPA` workflow does the same with manual In-House signing when the enterprise secrets are configured, checking both provisioning profiles against `PhoneWatch/PhoneWatch.entitlements` and `PhoneWatchVPN/PhoneWatchVPN.entitlements` before building and the signed app's and extension's entitlements afterwards, and publishes the result on the `latest-enterprise` tag.

@@ -3,10 +3,12 @@
 
 Usage: check_profile.py <profile.plist> <entitlements.plist> <bundle-id>
 
-Exits non-zero with a readable list when the profile can't back every monitoring
-feature the app declares (Family Controls, App Groups, Access WiFi Information,
-and anything else added to PhoneWatch.entitlements later). When GITHUB_ENV is set,
-writes PROFILE_UUID, PROFILE_NAME and TEAM_ID for the following CI steps.
+Exits non-zero with a readable list when the profile can't back every feature
+the target declares (Family Controls, App Groups, Access WiFi Information,
+Network Extensions, Personal VPN, and anything else added to the entitlements
+later). When GITHUB_ENV is set, writes PROFILE_UUID, PROFILE_NAME and TEAM_ID
+for the following CI steps; set PROFILE_ENV_PREFIX (for example VPN_) to write
+prefixed variables instead, so a second profile does not overwrite the first.
 """
 
 import datetime
@@ -71,9 +73,10 @@ def main():
 
     if problems:
         problems.append(
-            "Enable the capabilities on the App ID %s in Certificates, Identifiers & Profiles "
-            "(Family Controls, App Groups with group.com.phonewatch.monitor, Access WiFi Information), "
-            "regenerate the In-House provisioning profile, and update ENTERPRISE_PROVISIONING_PROFILE_BASE64."
+            "Enable the missing capabilities on the App ID %s in Certificates, Identifiers & Profiles "
+            "(Family Controls, App Groups with group.com.phonewatch.monitor, Access WiFi Information, "
+            "Network Extensions with Packet Tunnel, Personal VPN), regenerate the In-House provisioning "
+            "profile, and update the matching repository secret."
             % bundle_id
         )
         fail(problems)
@@ -93,10 +96,11 @@ def main():
 
     output_path = os.environ.get("GITHUB_ENV")
     if output_path:
+        prefix = os.environ.get("PROFILE_ENV_PREFIX", "")
         with open(output_path, "a", encoding="utf-8") as output:
-            output.write("PROFILE_UUID=%s\n" % uuid)
-            output.write("PROFILE_NAME=%s\n" % name)
-            output.write("TEAM_ID=%s\n" % team)
+            output.write("%sPROFILE_UUID=%s\n" % (prefix, uuid))
+            output.write("%sPROFILE_NAME=%s\n" % (prefix, name))
+            output.write("%sTEAM_ID=%s\n" % (prefix, team))
 
     print("Profile OK: %s (%s) for team %s." % (name, uuid, team))
     print("Covers %d app entitlements: %s" % (len(app_entitlements), ", ".join(sorted(app_entitlements.keys()))))
