@@ -252,6 +252,7 @@ private struct MonitorAdminView: View {
     let onLock: () -> Void
 
     @State private var didCopy = false
+    @StateObject private var vpn = VPNController.shared
 
     var body: some View {
         NavigationStack {
@@ -265,6 +266,7 @@ private struct MonitorAdminView: View {
                             webDashboardCard(url: url)
                         }
                         syncCard
+                        vpnCard
                         remoteScreenCard
                         quickStats
                         screenTimeCard
@@ -1216,6 +1218,126 @@ private struct MonitorAdminView: View {
             return "Found \(data.messages.count) messages, \(visits) browser visits, \(apps) apps and \(data.files.count) files in \(data.containersReached) of \(data.containersTotal) containers. They arrive on your dashboard at the next sync."
         }
         return data.message?.pwNilIfEmpty ?? "The sandbox bridge isn't available on this phone right now."
+    }
+
+    // MARK: VPN
+
+    private var vpnCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            permissionHeader(
+                icon: "lock.shield.fill",
+                title: "PhoneWatch VPN",
+                text: vpnDescription,
+                tint: vpn.isOn ? .pwMint : .pwBlue,
+                trailing: vpn.statusText
+            )
+
+            Button {
+                Task { await vpn.setEnabled(!vpn.isOn) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: vpn.isOn ? "checkmark.shield.fill" : "shield")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(vpn.isOn ? Color.pwMint : Color.pwSecondary)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill((vpn.isOn ? Color.pwMint : Color.pwSecondary).opacity(0.12))
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vpn.isOn ? "VPN is on" : "VPN is off")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.pwText)
+                        Text("Packet Tunnel extension · local relay")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.pwSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    if vpn.isBusy {
+                        ProgressView().controlSize(.small).tint(.pwText)
+                    } else {
+                        Text(vpn.isOn ? "Turn off" : "Turn on")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.pwText)
+                            .padding(.horizontal, 13)
+                            .frame(height: 36)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(Color.pwCardHighlight)
+                            )
+                    }
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.pwCardRaised)
+                )
+            }
+            .buttonStyle(PWPressButtonStyle())
+            .disabled(vpn.isBusy)
+
+            Button {
+                vpn.throttleEnabled.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 11) {
+                    Image(systemName: vpn.throttleEnabled ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(vpn.throttleEnabled ? Color.pwMint : Color.pwSecondary)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Limit internet speed")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(Color.pwText)
+                        Text("Paces web traffic to about 12 KB/s per connection — enough for telemetry and messages.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.pwSecondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.pwCardRaised)
+                )
+            }
+            .buttonStyle(PWPressButtonStyle())
+            .accessibilityLabel("Limit internet speed")
+            .accessibilityValue(vpn.throttleEnabled ? "On" : "Off")
+
+            if let error = vpn.errorMessage {
+                inlineError(error)
+            }
+
+            Text("The VPN uses a local Packet Tunnel relay on this phone. iOS asks once to allow VPN configurations. Safari and URLSession apps send HTTP/HTTPS through the relay; other traffic bypasses it. If switching the VPN on makes a site stop loading, turn it off again.")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.pwTertiary)
+                .lineSpacing(2)
+        }
+        .pwCard(padding: 18, radius: 22)
+        .task {
+            await vpn.refresh()
+        }
+    }
+
+    private var vpnDescription: String {
+        switch vpn.status {
+        case .connected:
+            return vpn.throttleEnabled
+                ? "Connected. Web traffic is paced to a telemetry-friendly rate while PhoneWatch stays reachable."
+                : "Connected. PhoneWatch VPN is running at full speed."
+        case .connecting:
+            return "Starting the Packet Tunnel extension…"
+        case .reasserting:
+            return "Reconnecting the VPN tunnel…"
+        case .disconnecting:
+            return "Closing the VPN tunnel…"
+        default:
+            return "Turn on PhoneWatch VPN to route HTTP/HTTPS through an on-device relay and optionally limit internet speed to a telemetry trickle."
+        }
     }
 
     // MARK: Shared permission rows
